@@ -216,7 +216,8 @@ runs on the same engine, with no changes to the engine except one feature:
 - Its shape is different from *The Last Firing*'s: a ring of rooms round a
   cove, and a tower going up.
 - The cave's passage comes out in a room that isn't in line with it, so the
-  map draws that exit with `draw.route`.
+  map draws that exit as a path that goes around the rooms in between
+  (`draw.find_path`).
 - The new engine feature is a world's **`flags`**, which a new game starts
   with. The tide is a flag that starts set, and the clock clears it at move
   25, closing the passage for good.
@@ -480,6 +481,25 @@ Standard modules (written in Kiln):
     Adventure maps use the same merging, so exits join their rooms with tees.
     `route(s, x0, y0, x1, y1, weight, first)` is an L-shaped link: across
     first (`"h"`) or up or down first (`"v"`). It returns the corner.
+  - Paths around things: `find_path(cols, rows, from, to, cost)` is Dijkstra's
+    algorithm on the grid, with a step costing 1 and a bend 4 more, and
+    `cost(x, y)` blocking a cell (nil) or making it dearer. It returns the
+    corner points, which `polyline(s, points, weight)` draws. `crop(s)` trims
+    a sheet's blank border. Adventure maps use these for every exit that
+    isn't a clear straight line. Such a path no longer cuts through a room and
+    erases its name, and it leaves by an edge cell no other exit uses:
+
+```text
+╔════════════╗     ┌────────────┐     ┌────────────┐
+║ Great Hall ╟─────┤   Study    ├─────┤   Vault    │
+╚══════╤═════╝     └────────────┘     └──────┬─────┘
+       │                                     │
+       │ ┌───────────────────────────────────┘
+       │ │
+┌──────┴─┴───┐
+│   Cellar   │
+└────────────┘
+```
 
 ```kiln
 let draw = import "draw"

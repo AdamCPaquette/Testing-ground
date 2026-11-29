@@ -425,6 +425,91 @@ let route = fn(s, x0, y0, x1, y1, style, first) {
   corner
 }
 
+# -- routing around things (turn 37) ----------------------------------------------
+
+# The four unit steps on a grid: up, right, down, left.
+let STEPS = [[0, -1], [1, 0], [0, 1], [-1, 0]]
+let _TURN = 4                                        # what a bend costs, in cells
+
+# The cheapest path for a line from `from` to `to` ([x, y] each) on a
+# cols x rows grid, as its corner points (both ends included), or nil if
+# there is none. Each step costs 1, each bend 4 more, and `cost(x, y)` adds
+# a cell's own cost: nil blocks the cell, and a number makes it dearer (the
+# ends are never blocked). So paths go around obstacles with few bends.
+# It is Dijkstra's algorithm, with a queue bucketed by cost, over
+# (cell, direction) states.
+#   draw.find_path(5, 3, [0, 0], [4, 0], fn(x, y) -> 0)                                  # -> [[0, 0], [4, 0]]
+#   draw.find_path(5, 3, [0, 0], [4, 0], fn(x, y) -> if x == 2 and y < 2 { nil } else { 0 })  # -> [[0, 0], [0, 2], [4, 2], [4, 0]]
+#   draw.find_path(3, 1, [0, 0], [2, 0], fn(x, y) -> if x == 1 { nil } else { 0 })        # -> nil
+let find_path = fn(cols, rows, from, to, cost) {
+  let [fx, fy] = from
+  let [tx, ty] = to
+  let size = cols * rows * 4
+  let best = map(range(size), fn(_i) -> nil)
+  let back = map(range(size), fn(_i) -> nil)
+  let buckets = [[]]
+  let state = fn(x, y, d) -> (y * cols + x) * 4 + d
+  let offer = fn(st, c, from_st) {
+    if best[st] == nil or c < best[st] {
+      best[st] = c
+      back[st] = from_st
+      while len(buckets) <= c { push(buckets, []) }
+      push(buckets[c], st)
+    }
+  }
+  for d in range(4) { offer(state(fx, fy, d), 0, nil) }
+  let found = nil
+  let c = 0
+  while found == nil and c < len(buckets) {
+    let queue = buckets[c]
+    let i = 0
+    while found == nil and i < len(queue) {
+      let st = queue[i]
+      i = i + 1
+      if best[st] != c { continue }           # superseded by a cheaper offer
+      let d = st % 4
+      let cell = st // 4
+      let [x, y] = [cell % cols, cell // cols]
+      if x == tx and y == ty {
+        found = st
+        continue
+      }
+      for nd in range(4) {
+        if (nd + 2) % 4 == d { continue }       # no doubling back
+        let [nx, ny] = [x + STEPS[nd][0], y + STEPS[nd][1]]
+        if nx < 0 or ny < 0 or nx >= cols or ny >= rows { continue }
+        let at_end = nx == tx and ny == ty
+        let extra = if at_end { 0 } else { cost(nx, ny) }
+        if extra != nil {
+          offer(state(nx, ny, nd), c + 1 + extra + if nd == d { 0 } else { _TURN }, st)
+        }
+      }
+    }
+    c = c + 1
+  }
+  if found == nil { return nil }
+  # Walk back, keeping the cells where the direction changes.
+  let points = [to]
+  let st = found
+  while back[st] != nil {
+    let prev = back[st]
+    if prev % 4 != st % 4 {
+      let cell = prev // 4
+      push(points, [cell % cols, cell // cols])
+    }
+    st = prev
+  }
+  if points[-1] != from { push(points, from) }
+  reverse(points)
+}
+
+# Links through a list of points, each leg straight, meeting in corners.
+#   draw.show(draw.polyline(draw.sheet(4, 3), [[0, 0], [3, 0], [3, 2]], "light"))   # -> "╶──┐\n   │\n   ╵"
+let polyline = fn(s, points, style) {
+  for [a, b] in zip(points, drop(points, 1)) { link(s, a[0], a[1], b[0], b[1], style) }
+  s
+}
+
 let _cell = fn(v) -> if type(v) == "string" { v } else { _num(v) }
 
 # Rows of values as a boxed table. Numbers are right-aligned. Options:
@@ -463,6 +548,22 @@ let _rstrip = fn(chs) {
   let n = len(chs)
   while n > 0 and chs[n - 1] == " " { n = n - 1 }
   join(slice(chs, 0, n), "")
+}
+
+# A copy of the sheet without its blank border: the smallest rectangle that
+# holds every non-space cell (a 1x1 blank sheet if there are none).
+#   draw.show(draw.crop(draw.write(draw.sheet(6, 4), 2, 1, "hi")))   # -> "hi"
+#   draw.crop(draw.write(draw.sheet(6, 4), 2, 1, "hi")).cols          # -> 2
+let crop = fn(s) {
+  let filled = flat_map(range(s.rows), fn(y) -> range(s.cols) |> filter(fn(x) -> s.cells[y][x] != " ") |> map(fn(x) -> [x, y]))
+  if len(filled) == 0 { return sheet(1, 1) }
+  let [x0, x1] = [min(map(filled, fn(p) -> p[0])), max(map(filled, fn(p) -> p[0]))]
+  let [y0, y1] = [min(map(filled, fn(p) -> p[1])), max(map(filled, fn(p) -> p[1]))]
+  let out = sheet(x1 - x0 + 1, y1 - y0 + 1)
+  for y in range(y0, y1 + 1) {
+    for x in range(x0, x1 + 1) { out.cells[y - y0][x - x0] = s.cells[y][x] }
+  }
+  out
 }
 
 # The sheet as text, without trailing spaces or trailing blank lines.

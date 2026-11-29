@@ -285,7 +285,11 @@ let _command = fn(g, words) {
 #
 # Rooms are laid out on a grid by walking exits from the start room: north is
 # up the page, east is right, and up/down are drawn like north/south. A room
-# whose natural spot is taken goes further along the same direction. The
+# whose natural spot is taken goes further along the same direction. Other
+# exits ("passage", "bridge") place a room diagonally, but only once compass
+# exits have placed everything they reach. Exits between rooms that aren't in
+# line, or that have a room in the way, are drawn as paths around the boxes
+# (`draw.find_path`). The
 # layout depends only on the world, so the map never shifts as you explore.
 
 let _draw = import "draw"
@@ -303,23 +307,32 @@ let layout = fn(world) {
     taken["{x},{y}"] = id
   }
   place_at(world.start, 0, 0)
-  let queue = [world.start]
-  let i = 0
-  while i < len(queue) {
-    let id = queue[i]
-    i = i + 1
-    let [x, y] = pos[id]
-    for [dir, exit] in entries(world.rooms[id].exits) {
-      let to = _target(exit)
-      if not has(pos, to) {
-        let [dx, dy] = _STEP[dir] or [1, 1]
-        let k = 1
-        while has(taken, "{x + k * dx},{y + k * dy}") { k = k + 1 }
-        place_at(to, x + k * dx, y + k * dy)
-        push(queue, to)
+  # Compass exits first, everywhere they reach; only then do other exits (a
+  # "bridge", a "passage") place what's left, diagonally. Otherwise a passage
+  # seen early would put a room somewhere its compass exits contradict.
+  let spread = fn(compass_only) {
+    let queue = keys(pos)
+    let i = 0
+    while i < len(queue) {
+      let id = queue[i]
+      i = i + 1
+      let [x, y] = pos[id]
+      for [dir, exit] in entries(world.rooms[id].exits) {
+        let to = _target(exit)
+        if not has(pos, to) and (has(_STEP, dir) or not compass_only) {
+          let [dx, dy] = _STEP[dir] or [1, 1]
+          let k = 1
+          while has(taken, "{x + k * dx},{y + k * dy}") { k = k + 1 }
+          place_at(to, x + k * dx, y + k * dy)
+          push(queue, to)
+          if compass_only == false { return true }   # back to compass exits from it
+        }
       }
     }
+    false
   }
+  spread(true)
+  while spread(false) { spread(true) }
   let x0 = min(map(values(pos), fn([x, _y]) -> x))
   let y0 = min(map(values(pos), fn([_x, y]) -> y))
   map_values(pos, fn([x, y]) -> [x - x0, y - y0])
@@ -339,14 +352,35 @@ let draw_map = fn(g, known) {
   # Crop to the rooms shown, so a small map doesn't float in empty space.
   let c0 = min(map(shown, fn(id) -> pos[id][0]))
   let r0 = min(map(shown, fn(id) -> pos[id][1]))
-  let at = fn(id) -> [(pos[id][0] - c0) * (bw + gx), (pos[id][1] - r0) * (bh + gy)]
-  let cols = max(map(shown, fn(id) -> at(id)[0])) + bw
-  let rows = max(map(shown, fn(id) -> at(id)[1])) + bh
+  # A margin all round leaves paths room to go around the outermost boxes;
+  # the blank border is cropped off at the end.
+  let m = 2
+  let at = fn(id) -> [(pos[id][0] - c0) * (bw + gx) + m, (pos[id][1] - r0) * (bh + gy) + m]
+  let cols = max(map(shown, fn(id) -> at(id)[0])) + bw + m
+  let rows = max(map(shown, fn(id) -> at(id)[1])) + bh + m
   let s = _draw.sheet(cols, rows)
   let locks = []    # drawn after every line, so a two-way exit can't hide one
   let stubs = []    # [x, y, arms] where an exit meets a box edge
-  let routes = []   # exits between rooms that aren't in line: drawn as L-shapes
+  let routes = []   # exits that need a path: rooms out of line, or a box in the way
   let paired = %{}  # a two-way exit between such rooms is routed once
+  # Does a straight line between rooms a and b pass through another room's box?
+  let blocked_between = fn(a, b) -> any(shown, fn(id) {
+    let [x, y] = at(id)
+    let [ax, ay] = at(a)
+    let [bx, by] = at(b)
+    id != a and id != b and if ay == by {
+      y == ay and x > min([ax, bx]) and x < max([ax, bx])
+    } else {
+      x == ax and y > min([ay, by]) and y < max([ay, by])
+    }
+  })
+  let route_once = fn(id, to, dir, locked) {
+    let pair = join(sort([id, to]), "|")
+    if not has(paired, pair) {
+      paired[pair] = true
+      push(routes, [dir, at(id), at(to), locked])
+    }
+  }
   for id in known {
     for [dir, exit] in entries(world.rooms[id].exits) {
       let to = _target(exit)
@@ -354,7 +388,9 @@ let draw_map = fn(g, known) {
       let locked = type(exit) == "map" and not flag(g, exit.needs)
       let [ax, ay] = at(id)
       let [bx, by] = at(to)
-      if ay == by and ax != bx {
+      if (ay == by or ax == bx) and blocked_between(id, to) {
+        route_once(id, to, dir, locked)
+      } else if ay == by and ax != bx {
         let [left, right] = if ax < bx { [ax, bx] } else { [bx, ax] }
         let y = ay + 1
         _draw.hline(s, left + bw, y, right - left - bw, if stairs { "╌" } else { "─" })
@@ -369,11 +405,7 @@ let draw_map = fn(g, known) {
         push(stubs, [x, top + bh - 1, [0, 0, 1, 0]])
         push(stubs, [x, bottom, [1, 0, 0, 0]])
       } else if ax != bx and ay != by {
-        let pair = join(sort([id, to]), "|")
-        if not has(paired, pair) {
-          paired[pair] = true
-          push(routes, [dir, [ax, ay], [bx, by], locked])
-        }
+        route_once(id, to, dir, locked)
       }
     }
   }
@@ -390,19 +422,47 @@ let draw_map = fn(g, known) {
   for [x, y, a] in stubs {
     if _draw.arms(_draw.get(s, x, y)) != nil { _draw.join_at(s, x, y, a) }
   }
-  # Rooms out of line (a secret passage, a room the layout had to slide) get an
-  # L-shaped route that leaves by the exit's side and arrives from the side.
+  # Rooms out of line (a secret passage, a room the layout had to slide), or
+  # with another room in the way, get a path that leaves by the exit's side,
+  # arrives from the side, and goes around every box (turn 37: before, an
+  # L-shape could run straight through one and erase its name). Crossing an
+  # existing line is allowed but discouraged.
+  let boxes = map(shown, at)
+  let line_at = fn(x, y) -> _draw.arms(_draw.get(s, x, y)) != nil
+  let cost = fn(x, y) {
+    if any(boxes, fn([bx, by]) -> x >= bx and x < bx + bw and y >= by and y < by + bh) { return nil }
+    if line_at(x, y) { return 3 }              # crossing a line: allowed, not liked
+    if any(_draw.STEPS, fn([dx, dy]) -> line_at(x + dx, y + dy)) { 1 } else { 0 }   # nor hugging one
+  }
+  # Where a path may leave or meet a box, best first: the side facing the
+  # other room, then the top or bottom edge facing it, middle outward (or the
+  # other way round). A cell another exit already uses is skipped, so lines
+  # don't pile onto one tee.
+  let used = map(stubs, fn([x, y, _a]) -> [x, y])
+  let ports = fn([x, y], [tx, ty], side_first) {
+    let side = [if tx > x { x + bw - 1 } else { x }, y + 1]
+    let ey = if ty > y { y + bh - 1 } else { y }
+    let mid = x + bw // 2
+    let toward = fn(i) -> if (x + i - mid) * (tx - x) >= 0 { 0 } else { 1 }   # ties: the target's side
+    let along = sort_by(range(1, bw - 1), fn(i) -> [abs(x + i - mid), toward(i)]) |> map(fn(i) -> [x + i, ey])
+    let all = if side_first { [side, ...along] } else { [...along, side] }
+    let near = fn([px, py]) -> any(used, fn([ux, uy]) -> abs(ux - px) + abs(uy - py) <= 1)
+    find(all, fn(p) -> not near(p)) or find(all, fn(p) -> not contains(used, p)) or all[0]
+  }
   for [dir, [ax, ay], [bx, by], locked] in routes {
     let across = dir == "east" or dir == "west"
-    let [start, end, first] = if across {
-      [[if bx > ax { ax + bw - 1 } else { ax }, ay + 1],
-       [bx + bw // 2, if by > ay { by } else { by + bh - 1 }], "h"]
-    } else {
-      [[ax + bw // 2, if by > ay { ay + bh - 1 } else { ay }],
-       [if bx > ax { bx } else { bx + bw - 1 }, by + 1], "v"]
+    let start = ports([ax, ay], [bx, by], across)
+    let end = ports([bx, by], [ax, ay], not across)
+    push(used, start)
+    push(used, end)
+    # There is always a path: the margin and the gaps between boxes are never
+    # blocked (lines in them only cost more).
+    let points = _draw.find_path(cols, rows, start, end, cost)
+    _draw.polyline(s, points, "light")
+    if locked {
+      let [x, y] = _midpoint(points)
+      _draw.put(s, x, y, "×")
     }
-    let [cx, cy] = _draw.route(s, start[0], start[1], end[0], end[1], "light", first)
-    if locked { _draw.put(s, (start[0] + cx) // 2, (start[1] + cy) // 2, "×") }
   }
   # A world can mark rooms (where an NPC is, say): `marks(g)` gives
   # [room, character] pairs, drawn on the box's top edge, near its corner.
@@ -414,7 +474,21 @@ let draw_map = fn(g, known) {
       }
     }
   }
-  _draw.show(s)
+  _draw.show(_draw.crop(s))
+}
+
+# The cell halfway along a path of corner points.
+let _midpoint = fn(points) {
+  let legs = zip(points, drop(points, 1))
+  let length = fn([a, b]) -> abs(b[0] - a[0]) + abs(b[1] - a[1])
+  let left = sum(map(legs, length)) // 2
+  let [a, b] = find(legs, fn(leg) {
+    if left <= length(leg) { return true }
+    left = left - length(leg)
+    false
+  })
+  let step = fn(p, q) -> if q > p { 1 } else if q < p { -1 } else { 0 }
+  [a[0] + step(a[0], b[0]) * left, a[1] + step(a[1], b[1]) * left]
 }
 
 # The `map` command: the rooms you have visited.

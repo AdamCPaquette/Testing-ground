@@ -10,7 +10,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 | `json` | 3 | 3 |
 | `random` | 8 | 8 |
 | `prop` | 18 | 18 |
-| `draw` | 30 | 30 |
+| `draw` | 34 | 34 |
 
 ## The builtins
 
@@ -1122,6 +1122,36 @@ straight link. Returns the corner, [x, y].
 draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "h")   # -> [3, 0]
 ```
 
+### Routing around things
+
+#### `draw.STEPS`
+
+The four unit steps on a grid: up, right, down, left.
+
+*list of 4.*
+
+#### `draw.find_path(cols, rows, from, to, cost)`
+
+The cheapest path for a line from `from` to `to` ([x, y] each) on a
+cols x rows grid, as its corner points (both ends included), or nil if
+there is none. Each step costs 1, each bend 4 more, and `cost(x, y)` adds
+a cell's own cost: nil blocks the cell, and a number makes it dearer (the
+ends are never blocked). So paths go around obstacles with few bends.
+It is Dijkstra's algorithm, with a queue bucketed by cost, over
+(cell, direction) states.
+```kiln
+draw.find_path(5, 3, [0, 0], [4, 0], fn(x, y) -> 0)                                  # -> [[0, 0], [4, 0]]
+draw.find_path(5, 3, [0, 0], [4, 0], fn(x, y) -> if x == 2 and y < 2 { nil } else { 0 })  # -> [[0, 0], [0, 2], [4, 2], [4, 0]]
+draw.find_path(3, 1, [0, 0], [2, 0], fn(x, y) -> if x == 1 { nil } else { 0 })        # -> nil
+```
+
+#### `draw.polyline(s, points, style)`
+
+Links through a list of points, each leg straight, meeting in corners.
+```kiln
+draw.show(draw.polyline(draw.sheet(4, 3), [[0, 0], [3, 0], [3, 2]], "light"))   # -> "╶──┐\n   │\n   ╵"
+```
+
 #### `draw.table(rows, opts)`
 
 Rows of values as a boxed table. Numbers are right-aligned. Options:
@@ -1132,6 +1162,15 @@ style:         light (default), heavy or double
 
 ```kiln
 draw.table([["n", "sq"], [3, 9]], %{header: true})   # -> "┌───┬────┐\n│ n │ sq │\n╞═══╪════╡\n│ 3 │  9 │\n└───┴────┘"
+```
+
+#### `draw.crop(s)`
+
+A copy of the sheet without its blank border: the smallest rectangle that
+holds every non-space cell (a 1x1 blank sheet if there are none).
+```kiln
+draw.show(draw.crop(draw.write(draw.sheet(6, 4), 2, 1, "hi")))   # -> "hi"
+draw.crop(draw.write(draw.sheet(6, 4), 2, 1, "hi")).cols          # -> 2
 ```
 
 #### `draw.show(s)`

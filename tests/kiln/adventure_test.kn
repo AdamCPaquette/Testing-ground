@@ -399,3 +399,54 @@ test("a north exit to a room out of line is routed up first", fn() {
     "└───┘     └───┘",
   ])
 })
+
+# -- turn 37: paths that go around rooms --
+
+let bare = fn(rooms) -> %{title: "T", intro: "", start: "hall", items: %{}, rules: [], rooms}
+let names_intact = fn(text, names) -> all(names, fn(n) -> contains_text(text, n))
+
+test("a secret passage goes around the room in its way", fn() {
+  let world = bare(%{
+    hall: %{name: "Great Hall", text: "", exits: %{east: "study", south: "cellar"}},
+    study: %{name: "Study", text: "", exits: %{west: "hall", east: "vault"}},
+    vault: %{name: "Vault", text: "", exits: %{west: "study"}},
+    cellar: %{name: "Cellar", text: "", exits: %{north: "hall", passage: "vault"}},
+  })
+  let m = engine.world_map(world)
+  assert(names_intact(m, ["║ Great Hall ╟", "┤   Study    ├", "┤   Vault    │", "│   Cellar   │"]), m)
+  # The passage leaves the cellar's top edge beside (not on) the hall's line,
+  # and meets the vault from below.
+  let rows = lines(m)
+  assert(contains_text(rows[-3], "┴─┴"), m)
+  assert(contains_text(rows[2], "└──────┬─────┘"), m)
+})
+
+test("a straight exit with a room in between goes over it", fn() {
+  let world = %{...bare(%{
+    hall: %{name: "Gate", text: "", exits: %{east: "yard", bridge: "tower"}},
+    yard: %{name: "Yard", text: "", exits: %{west: "hall", east: "tower"}},
+    tower: %{name: "Tower", text: "", exits: %{west: "yard"}},
+  })}
+  # Compass exits are laid out first, so the bridge doesn't move the tower.
+  assert_eq(engine.layout(world), %{hall: [0, 0], yard: [1, 0], tower: [2, 0]})
+  let rows = lines(engine.world_map(world))
+  assert_eq(len(rows), 5)                           # two rows of path above the boxes
+  assert(contains_text(rows[3], "║ Gate  ╟─────┤ Yard  ├─────┤ Tower │"), rows[3])
+  assert(contains_text(rows[2], "╔═══╧═══╗"), rows[2])
+})
+
+test("a locked path gets its × halfway along", fn() {
+  let world = bare(%{
+    hall: %{name: "Hall", text: "", exits: %{east: "den", passage: %{to: "nook", needs: "lever"}}},
+    den: %{name: "Den", text: "", exits: %{west: "hall", south: "nook"}},
+    nook: %{name: "Nook", text: "", exits: %{north: "den"}},
+  })
+  let m = engine.world_map(world)
+  assert_eq(count(chars(m), fn(c) -> c == "×"), 1)
+  let at = find(enumerate(lines(m)), fn([_i, row]) -> contains_text(row, "×"))
+  assert(at[0] > 2 and at[0] < 8, m)                # on the way down, not on a box
+  # Pulling the lever clears it.
+  let g = engine.new_game(world)
+  engine.set_flag(g, "lever")
+  assert(not contains_text(engine.draw_map(g, keys(world.rooms)), "×"))
+})
