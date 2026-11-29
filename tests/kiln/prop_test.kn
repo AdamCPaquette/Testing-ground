@@ -124,3 +124,29 @@ test("one_of, constant and sample", fn() {
   assert_eq(sample(constant(4), 3), [4, 4, 4])
   assert_eq(len(sample(lists(small), 5)), 5)
 })
+
+# -- either, sized, maps and recursive (turn 58) ------------------------------
+
+test("either shrinks within its generator and toward the earlier ones", fn() {
+  let g = prop.either([constant("leaf"), ints(0, 100)])
+  assert_eq(fails(g, fn(x) -> x == "leaf" or x < 7).input, 7)
+  # A failing later choice is first tried as the earlier generator's simplest value.
+  assert_eq(fails(g, fn(x) -> x == 0).input, "leaf")
+})
+
+test("sized changes the size a generator sees", fn() {
+  assert(all(sample(prop.sized(lists(small), fn(_s) -> 2), 20), fn(xs) -> len(xs) <= 2))
+})
+
+test("maps shrink to the smallest map that fails", fn() {
+  let r = fails(prop.maps(one_of(["a", "b"]), small), fn(m) -> len(m) < 2)
+  assert_eq(r.input, %{a: 0, b: 0})
+})
+
+test("recursive nests, at a quarter of the size per level, and shrinks", fn() {
+  let trees = prop.recursive(small, lists, 3)
+  let depth = fn(t) -> if type(t) == "list" { 1 + max([0, ...map(t, depth)]) } else { 0 }
+  let ds = sample(trees, 200) |> map(depth)
+  assert(max(ds) <= 3 and max(ds) >= 2, "depths {uniq(ds)}")
+  assert_eq(fails(trees, fn(t) -> depth(t) < 2).input, [[]])
+})

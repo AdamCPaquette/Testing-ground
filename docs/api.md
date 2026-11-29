@@ -9,7 +9,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 | `prelude` | 29 | 29 |
 | `json` | 3 | 3 |
 | `random` | 8 | 8 |
-| `prop` | 18 | 18 |
+| `prop` | 22 | 22 |
 | `draw` | 40 | 40 |
 
 ## The builtins
@@ -708,7 +708,12 @@ json.parse("\"\\n\\r\\b\\f\"") == "\n\r" + chr(8) + chr(12)    # -> true
 json.parse("\"\\ud83d\"")        # -> error: lone surrogate at 7
 json.parse("\"\\ude00\"")        # -> error: lone surrogate at 1
 json.parse("\"abc")            # -> error: unterminated string at 4
-json.parse("1.2.3")             # -> error: bad number at 0
+json.parse("1.2.3")             # -> error: trailing characters at 3
+json.parse("-x")                # -> error: bad number at 1
+json.parse("[01]")              # -> error: expected ']' at 2
+json.parse("[1., 2]")           # -> error: expected ']' at 2
+json.parse("1e999")             # -> error: number out of range at 0
+json.parse("\"a" + chr(10) + "b\"")   # -> error: control character in string at 2
 json.parse("")                  # -> error: expected a value at 0
 json.parse("@")                 # -> error: unexpected character at 0
 ```
@@ -896,6 +901,39 @@ prop.sample(prop.map_gen(prop.constant(2), fn(n) -> n * n), 1)   # -> [4]
 #### `prop.such_that(g, pred)`
 
 Only values satisfying `pred` (gives up after 1000 rejected draws in a row).
+
+#### `prop.either(gs)`
+
+One value from one of several generators. Shrinks within its generator,
+and toward the earlier generators: to the simplest value of each (what it
+draws at size 1), so list the simplest choice first (turn 58).
+```kiln
+prop.sample(prop.either([prop.constant("a"), prop.bools]), 8) |> map(type) |> uniq |> sort   # -> ["bool", "string"]
+```
+
+#### `prop.sized(g, f)`
+
+`g` drawn at `f(size)` instead of `size`.
+```kiln
+prop.sample(prop.sized(prop.lists(prop.bools), fn(_s) -> 0), 2)   # -> [[], []]
+```
+
+#### `prop.maps(kg, vg)`
+
+Maps from `kg` keys to `vg` values (repeated keys keep the last value).
+```kiln
+all(prop.sample(prop.maps(prop.strings(), prop.bools), 5), fn(m) -> type(m) == "map")   # -> true
+```
+
+#### `prop.recursive(leaf, branch, depth)`
+
+Nested values: `leaf` values, or `branch(g)`, a container of values from
+`g`, up to `depth` levels deep. Each level is drawn at a quarter of the size,
+so nesting doesn't multiply the work, and failures shrink toward leaves.
+```kiln
+let trees = prop.recursive(prop.ints(0, 9), prop.lists, 3)
+prop.check(trees, fn(t) -> type(t) != "list" or len(t) < 2, %{}).input   # -> [0, 0]
+```
 
 #### `prop.strings_of(alphabet)`
 

@@ -187,6 +187,43 @@ let such_that = fn(g, pred) -> %{
   view: g.view,
 }
 
+# One value from one of several generators. Shrinks within its generator,
+# and toward the earlier generators: to the simplest value of each (what it
+# draws at size 1), so list the simplest choice first (turn 58).
+#   prop.sample(prop.either([prop.constant("a"), prop.bools]), 8) |> map(type) |> uniq |> sort   # -> ["bool", "string"]
+let either = fn(gs) -> %{
+  draw: fn(r, size) {
+    let i = random.int(r, 0, len(gs) - 1)
+    [i, gs[i].draw(r, size)]
+  },
+  shrink: fn([i, raw]) -> [
+    ...map(range(i), fn(j) -> [j, gs[j].draw(random.rng(j), 1)]),
+    ...map(gs[i].shrink(raw), fn(smaller) -> [i, smaller]),
+  ],
+  view: fn([i, raw]) -> gs[i].view(raw),
+}
+
+# `g` drawn at `f(size)` instead of `size`.
+#   prop.sample(prop.sized(prop.lists(prop.bools), fn(_s) -> 0), 2)   # -> [[], []]
+let sized = fn(g, f) -> %{...g, draw: fn(r, size) -> g.draw(r, f(size))}
+
+# Maps from `kg` keys to `vg` values (repeated keys keep the last value).
+#   all(prop.sample(prop.maps(prop.strings(), prop.bools), 5), fn(m) -> type(m) == "map")   # -> true
+let maps = fn(kg, vg) -> map_gen(lists(tuple([kg, vg])), from_entries)
+
+# Nested values: `leaf` values, or `branch(g)`, a container of values from
+# `g`, up to `depth` levels deep. Each level is drawn at a quarter of the size,
+# so nesting doesn't multiply the work, and failures shrink toward leaves.
+#   let trees = prop.recursive(prop.ints(0, 9), prop.lists, 3)
+#   prop.check(trees, fn(t) -> type(t) != "list" or len(t) < 2, %{}).input   # -> [0, 0]
+let recursive = fn(leaf, branch, depth) {
+  let g = leaf
+  for _level in range(depth) {
+    g = either([leaf, sized(branch(g), fn(size) -> floor(size / 4))])
+  }
+  g
+}
+
 let _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789 "
 # A generator of strings made of the characters in `alphabet`; shrinks
 # toward shorter strings and earlier characters.

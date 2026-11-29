@@ -86,7 +86,12 @@ let pretty = fn(v) -> _write(v, "  ", 0)
 #   json.parse("\"\\ud83d\"")        # -> error: lone surrogate at 7
 #   json.parse("\"\\ude00\"")        # -> error: lone surrogate at 1
 #   json.parse("\"abc")            # -> error: unterminated string at 4
-#   json.parse("1.2.3")             # -> error: bad number at 0
+#   json.parse("1.2.3")             # -> error: trailing characters at 3
+#   json.parse("-x")                # -> error: bad number at 1
+#   json.parse("[01]")              # -> error: expected ']' at 2
+#   json.parse("[1., 2]")           # -> error: expected ']' at 2
+#   json.parse("1e999")             # -> error: number out of range at 0
+#   json.parse("\"a" + chr(10) + "b\"")   # -> error: control character in string at 2
 #   json.parse("")                  # -> error: expected a value at 0
 #   json.parse("@")                 # -> error: unexpected character at 0
 let parse = fn(text) {
@@ -129,6 +134,7 @@ let parse = fn(text) {
       let c = text[st.i]
       st.i = st.i + 1
       if c == "\"" { break }
+      if ord(c) < 32 { st.i = st.i - 1; fail("control character in string") }
       if c != "\\" { push(out, c); continue }
       if st.i >= n { fail("unterminated string") }
       let e = text[st.i]
@@ -161,10 +167,22 @@ let parse = fn(text) {
     join(out, "")
   }
 
+  # JSON's number grammar, -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?,
+  # read as far as it goes: "01" is 0 and then a stray "1", as in Python's
+  # json (turn 58: this used to take any run of number characters to `num`,
+  # so 01, 1. and -.5 were accepted).
+  let digit = fn(j) -> j < n and contains_text("0123456789", text[j])
+  let digits = fn() { while digit(st.i) { st.i = st.i + 1 } }
   let number = fn() {
     let start = st.i
-    while st.i < n and contains_text("+-0123456789.eE", text[st.i]) { st.i = st.i + 1 }
-    num(slice(text, start, st.i)) or { st.i = start; fail("bad number") }
+    if peek() == "-" { st.i = st.i + 1 }
+    if peek() == "0" { st.i = st.i + 1 } else if digit(st.i) { digits() } else { fail("bad number") }
+    if peek() == "." and digit(st.i + 1) { st.i = st.i + 1; digits() }
+    if contains(["e", "E"], peek()) {
+      let j = if st.i + 1 < n and contains(["+", "-"], text[st.i + 1]) { st.i + 2 } else { st.i + 1 }
+      if digit(j) { st.i = j; digits() }
+    }
+    num(slice(text, start, st.i)) or { st.i = start; fail("number out of range") }
   }
 
   let value = fn() {

@@ -629,6 +629,10 @@ you mean"), wrong arity for imported functions, and missing modules.
 Standard modules (written in Kiln):
 - `json`: `parse`, `stringify`, `pretty`. JSON objects become maps and
   `null` becomes `nil`. Errors give the offset: `json: expected ':' at 5, found '1'`.
+  `parse` accepts exactly JSON: `01`, `1.`, `-.5` and raw control characters
+  in strings are errors, and `tests/test_json_conformance.py` checks it
+  against Python's `json` on a corpus and on 800 random texts and near-misses
+  (turn 58).
 - `random`: a seeded, reproducible generator, `rng(seed)`, with `int(r, lo, hi)`
   (inclusive), `float`, `bool`, `choice`, `shuffle` (returns a copy), `next` and
   `split`. The same seed gives the same numbers everywhere.
@@ -797,7 +801,10 @@ property failed after 28 tests (seed 1)
 
 - Generators: `ints(lo, hi)`, `floats(lo, hi)`, `bools`, `constant(v)`,
   `one_of(xs)`, `lists(g)`, `tuple([g, ...])`, `record(%{k: g})`, `strings()`,
-  `strings_of(alphabet)`, `map_gen(g, f)`, `such_that(g, pred)`. Everything
+  `strings_of(alphabet)`, `map_gen(g, f)`, `such_that(g, pred)`, and since
+  turn 58 `either([g, ...])` (one of several generators, shrinking toward the
+  first), `maps(kg, vg)`, `sized(g, f)` and `recursive(leaf, branch, depth)`
+  for nested values such as JSON documents. Everything
   built from them, including `map_gen` and `such_that`, shrinks. Lists of
   `ints` also shrink by **trading** between two elements: merging them, or
   moving value so one sits at the bound. That keeps the sum the same, so
@@ -809,6 +816,9 @@ property failed after 28 tests (seed 1)
 
 `tests/kiln/prop_test.kn` checks properties of the prelude, `sort`/`sort_by`
 and `json` (round-trips through `stringify`/`parse`/`pretty`).
+`tests/kiln/json_test.kn` round-trips nested documents built with
+`recursive`, with strings full of escapes, control characters and characters
+beyond U+FFFF.
 
 ## Errors
 

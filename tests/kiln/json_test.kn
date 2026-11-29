@@ -74,3 +74,37 @@ test("characters beyond U+FFFF: surrogate pairs decode to one character (turn 57
   assert(contains_text(try(json.parse, "\"\\ud83d\\u0041\"").err, "lone surrogate at 7"))
   assert(contains_text(try(json.parse, "\"\\ude00\"").err, "lone surrogate at 1"))
 })
+
+test("only JSON's own number grammar, and no raw control characters (turn 58)", fn() {
+  assert_eq(map(["0", "-0", "1.5e+3", "2E-2", "10"], parse), [0, 0, 1500.0, 0.02, 10])
+  for [text, message] in [
+    ["01", "trailing characters at 1"], ["1.", "trailing characters at 1"],
+    ["-.5", "bad number at 1"], ["1e+", "trailing characters at 1"],
+    ["[1.e3]", "expected ']' at 2"], ["-1e400", "number out of range at 0"],
+    ["\"tab\there\"", "control character in string at 4"],
+  ] {
+    assert_eq(slice(try(parse, text).err, 6, 6 + len(message)), message, text)
+  }
+})
+
+# -- round trips, as properties (turn 58) -------------------------------------
+
+let prop = import "prop"
+# Characters that need care: escapes, control characters, the separators
+# JSON allows unescaped, and characters beyond U+FFFF.
+let tricky = "ab \"\\/\n\t\r" + chr(0) + chr(1) + chr(8) + chr(12) + chr(31) + chr(127) + "é☃" + chr(8232) + "😀𝄞"
+let scalars = prop.either([
+  prop.constant(nil),
+  prop.bools,
+  prop.ints(-1000000000000, 1000000000000),
+  prop.floats(-1000000, 1000000),
+  prop.strings_of(tricky),
+])
+let values = prop.recursive(scalars, fn(g) -> prop.either([prop.lists(g), prop.maps(prop.strings_of(tricky), g)]), 3)
+
+prop.property("parse(stringify(v)) == v", values, fn(v) -> json.parse(stringify(v)) == v)
+prop.property("parse(pretty(v)) == v", values, fn(v) -> json.parse(pretty(v)) == v)
+prop.property("stringify output is one line, pretty's lines are indented", values, fn(v) {
+  assert(not contains_text(stringify(v), "\n"))
+  assert(all(drop(split(pretty(v), "\n"), 1), fn(line) -> starts_with(line, " ") or line == "]" or line == "\}"))
+})
