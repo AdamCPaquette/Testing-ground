@@ -6,7 +6,7 @@
 # which is not in line with it. The map draws that passage as an L-shaped
 # route. The tide is a flag the clock clears, so one exit closes for good.
 
-let %{flag, set_flag, take_away, finish} = import "engine"
+let %{flag, set_flag, carrying, take_away, finish} = import "engine"
 
 let title = "THE KEEPER'S LIGHT"
 
@@ -129,4 +129,20 @@ let tick = fn(g) -> match g.moves {
   _ -> nil
 }
 
-let world = %{title, intro, start: "beach", rooms, items, rules, tick, flags: %{tide_out: true}}
+# Hints (turn 45): `hint` shows the first not done, and spells it out (the
+# way there, then the command) if you ask again. The way changes with the
+# tide: before it turns the cave is the way into the boathouse.
+let hints = [
+  %{until: fn(g) -> carrying(g, "tinderbox"), at: "cottage", do: "take tinderbox",
+    say: "You'll need a spark. What's by the fire at home?"},
+  %{until: fn(g) -> carrying(g, "oil") or flag(g, "lamp_filled"), at: "boathouse", do: "take oil",
+    say: "The lamp is dry. Your father keeps oil in the boathouse, and the sea cave goes there while the tide is out."},
+  %{until: fn(g) -> flag(g, "boathouse_open") or flag(g, "lamp_filled"), at: "boathouse", do: "unbar door",
+    say: "The boathouse door is barred, but only from the inside."},
+  %{until: "lamp_filled", at: "lamp_room", do: "fill lamp with oil",
+    say: "Take the oil up to the great lamp."},
+  %{until: fn(g) -> g.over, at: "lamp_room", do: "light lamp",
+    say: "Now strike a light."},
+]
+
+let world = %{title, intro, start: "beach", rooms, items, rules, tick, hints, flags: %{tide_out: true}}

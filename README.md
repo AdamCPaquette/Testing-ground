@@ -251,6 +251,26 @@ animates it. Here is the pigeon getting through:
 
 ![The Snowbound Wire's winning playthrough, replayed on its map](docs/pictures/the-snowbound-wire-replay.svg)
 
+**Hints.** Every game has a `hint` command, which doesn't spend a move.
+It gives a nudge first, and if you ask again it spells the hint out, with
+the way there from where you stand:
+
+```
+> hint
+Hint: A pigeon can't carry a whole form loose. Something in the sorting room is made for it. (Ask again for more.)
+> hint
+Hint: ... In full: Go up, north to The Sorting Room, then type `take capsule`.
+```
+
+- A world lists its `hints` in order, as `%{until, say, at, do}`:
+  - `until` is a flag, or a test of the game.
+  - `at` is the hint's room, and `do` the command.
+- `engine.route(g, room)` finds the way, using only exits that are open
+  now. When the tide has cut you off it says so.
+- `tests/kiln/hints_test.kn` plays all three games by doing nothing but
+  what the hints say, and each must reach its best ending. Each hint has
+  to be finished by its own command, in order.
+
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some
 of them locked. It draws each one whole, and again after a random walk with

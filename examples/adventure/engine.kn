@@ -212,12 +212,13 @@ let _apply = fn(g, verb, ids) {
 }
 
 # The reply to `help`.
-let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, save, load, and other verbs like open, light or put. Type quit to stop."
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, undo, save, load, and other verbs like open, light or put. Type quit to stop."
 
 let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
 
 # Commands that don't spend a move (and so don't let the clock tick).
-let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], ["save"], ["load"], ["undo"]]
+let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], ["save"], ["load"], ["undo"],
+            ["hint"], ["hints"]]
 
 # One command in, one reply out. A command that spends a move then runs the
 # world's `tick(g)` hook (if any), whose message is added to the reply. A tick
@@ -255,6 +256,7 @@ let _command = fn(g, words) {
     ["save"] | ["load"] -> "Saving needs a game started with play()."
     ["look"] | ["l"] -> describe_room(g)
     ["help"] | ["?"] -> HELP
+    ["hint"] | ["hints"] -> _hint(g)
     ["inventory"] | ["i"] | ["inv"] ->
       if g.inventory == [] { "You are empty-handed." } else { "You are carrying {_list_names(g, g.inventory)}." }
     ["map"] | ["m"] -> map_of(g)
@@ -639,6 +641,93 @@ let restore = fn(world, text) {
       %{world, room, visited, inventory, items, flags, moves, state, over: false, history: []}
     }
     _ -> error("save file is missing fields")
+  }
+}
+
+# -- hints (turn 45) -------------------------------------------------------------------
+#
+# A world may list `hints`, in the order a player needs them, each
+#   %{until, say, at?, do?}
+# `until` is a flag name or fn(g) -> bool, true once the hint is done; `say`
+# is a nudge (text, or fn(g) -> text); `at` is the room it happens in and
+# `do` the command that does it. `hint` (which doesn't spend a move) shows the
+# first hint not yet done. Asked for the same hint twice, it spells it out:
+# the way to `at` from where you are, then the command.
+
+# The exits to take, in order, to get from where you are to room `to` by ways
+# that are open now: [] if you're there, nil if there's no way. Shortest first,
+# then in the order the rooms list their exits.
+#   let telegraph = import "telegraph"
+#   let g = engine.new_game(telegraph.world)
+#   engine.route(g, "boiler")    # -> ["down", "east"]
+#   engine.route(g, "loft")      # -> nil
+#   engine.route(g, "counter")   # -> []
+let route = fn(g, to) {
+  let how = %{}
+  how[g.room] = []
+  let queue = [g.room]
+  let i = 0
+  while i < len(queue) {
+    let room = queue[i]
+    i = i + 1
+    if room == to { return how[room] }
+    for [way, exit] in entries(g.world.rooms[room].exits) {
+      let open = match exit { %{needs} -> flag(g, needs), _ -> true }
+      let next = _target(exit)
+      if open and not has(how, next) {
+        how[next] = [...how[room], way]
+        push(queue, next)
+      }
+    }
+  }
+  nil
+}
+
+let _done = fn(g, h) -> if type(h.until) == "fn" { h.until(g) == true } else { flag(g, h.until) }
+
+# The first of the world's hints that isn't done yet, or nil.
+#   let telegraph = import "telegraph"
+#   let g = engine.new_game(telegraph.world)
+#   engine.current_hint(g).do                   # -> "take telegram"
+#   engine.step(g, "take telegram")
+#   engine.current_hint(g).do                   # -> "take capsule"
+let current_hint = fn(g) -> find(g.world.hints or [], fn(h) -> not _done(g, h))
+
+# The commands that carry out the current hint from here: the route to its
+# room, then its `do`. nil if there's no hint, or no way there now.
+#   let telegraph = import "telegraph"
+#   let g = engine.new_game(telegraph.world)
+#   engine.step(g, "take telegram")
+#   engine.hint_commands(g)          # -> ["north", "take capsule"]
+let hint_commands = fn(g) {
+  let h = current_hint(g)
+  if h == nil { return nil }
+  let way = if h.at == nil { [] } else { route(g, h.at) }
+  if way == nil { return nil }
+  [...way, ...(if h.do == nil { [] } else { [h.do] })]
+}
+
+let _hint = fn(g) {
+  if (g.world.hints or []) == [] { return "There are no hints for this game." }
+  let h = current_hint(g)
+  if h == nil { return "You've done everything the hints know about." }
+  let again = g.hinted == h.say
+  g.hinted = h.say
+  let say = _text(g, h.say)
+  if not again { return "Hint: {say} (Ask again for more.)" }
+  let way = if h.at == nil or h.at == g.room { [] } else { route(g, h.at) }
+  let parts = match way {
+    nil -> ["find a way back to {g.world.rooms[h.at].name}"]
+    [] -> []
+    ways -> ["go {join(ways, ", ")} to {g.world.rooms[h.at].name}"]
+  }
+  if h.do != nil { push(parts, "type `{h.do}`") }
+  match parts {
+    [] -> "Hint: {say}"
+    _ -> {
+      let text = join(parts, ", then ")
+      "Hint: {say} In full: {upper(slice(text, 0, 1))}{slice(text, 1)}."
+    }
   }
 }
 

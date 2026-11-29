@@ -1,0 +1,83 @@
+# Hints (turn 45): every game can be won by doing only what `hint` says.
+let engine = import "../../examples/adventure/engine"
+let GAMES = [(import "../../examples/adventure/game").world,
+             (import "../../examples/adventure/lighthouse").world,
+             (import "../../examples/adventure/telegraph").world]
+
+# Play by asking for the current hint's commands and typing them, until the
+# game ends. Returns the game and every reply.
+let follow = fn(world) {
+  let g = engine.new_game(world)
+  let replies = []
+  while not g.over {
+    let commands = engine.hint_commands(g)
+    assert(commands != nil, "{world.title}: no way to do the hint at move {g.moves} in {g.room}")
+    assert(g.moves < 100, "{world.title}: the hints go round in circles")
+    for c in commands { push(replies, engine.step(g, c)) }
+  }
+  [g, replies]
+}
+
+test("following the hints wins every game", fn() {
+  for world in GAMES {
+    let [g, replies] = follow(world)
+    assert(g.over and g.moves < 60, "{world.title}: {g.moves} moves")
+    let ending = replies[-1]
+    assert(contains_text(ending, "THE END"), ending)
+    assert(not contains_text(ending, "too late") and not contains_text(ending, "out of time")
+           and not contains_text(ending, "on foot") and not contains_text(ending, "glaze it next time"),
+           "{world.title}: {ending}")
+    # Every command the hints gave did something (no "Nothing happens.", no refusals).
+    for r in replies {
+      assert(not contains_text(r, "Nothing happens") and not contains_text(r, "You can't")
+             and not contains_text(r, "don't see"), "{world.title}: {r}")
+    }
+  }
+})
+
+test("each hint is done by its own command, in order", fn() {
+  # Doing a hint's commands completes exactly that hint: none is skipped by
+  # an earlier one, and none needs a second go.
+  for world in GAMES {
+    let g = engine.new_game(world)
+    let hints = world.hints
+    let at = fn() -> index_of(hints, engine.current_hint(g))
+    let i = 0
+    while not g.over {
+      assert_eq(at(), i, "{world.title}: hint {i}")
+      for c in engine.hint_commands(g) { engine.step(g, c) }
+      i = i + 1
+    }
+    assert_eq(i, len(hints), world.title)
+  }
+})
+
+test("hint nudges first, then spells it out, without spending moves", fn() {
+  let g = engine.new_game(GAMES[2])
+  assert_eq(engine.step(g, "hint"), "Hint: Whatever you send, it should carry the telegram. (Ask again for more.)")
+  assert_eq(engine.step(g, "hint"), "Hint: Whatever you send, it should carry the telegram. In full: Type `take telegram`.")
+  engine.step(g, "take telegram")
+  engine.step(g, "d")
+  assert(starts_with(engine.step(g, "hints"), "Hint: A pigeon can't"))
+  assert_eq(engine.step(g, "hint"),
+            "Hint: A pigeon can't carry a whole form loose. Something in the sorting room is made for it. In full: Go up, north to The Sorting Room, then type `take capsule`.")
+  assert_eq(g.moves, 2)
+  assert_eq(engine.step(engine.new_game(%{...GAMES[2], hints: nil}), "hint"), "There are no hints for this game.")
+})
+
+test("a hint whose room is cut off says so", fn() {
+  # The Keeper's Light: the tide closes the cave, and with the boathouse
+  # still barred there's no way back in to the oil.
+  let g = engine.new_game(GAMES[1])
+  for c in ["n", "e", "take tinderbox"] { engine.step(g, c) }
+  g.flags.tide_out = false
+  assert_eq(engine.hint_commands(g), nil)
+  engine.step(g, "hint")
+  assert(contains_text(engine.step(g, "hint"), "Find a way back to The Boathouse, then type `take oil`."))
+  # Once every hint is done (here, by force) there's nothing left to say.
+  let h = engine.new_game(%{...GAMES[1], hints: [%{until: fn(g) -> true, say: "x"}]})
+  assert_eq(engine.step(h, "hint"), "You've done everything the hints know about.")
+  # A hint with no room and no command has nothing more to spell out.
+  let k = engine.new_game(%{...GAMES[1], hints: [%{until: "never", say: "Think."}]})
+  assert_eq([engine.step(k, "hint"), engine.step(k, "hint")], ["Hint: Think. (Ask again for more.)", "Hint: Think."])
+})

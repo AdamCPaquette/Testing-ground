@@ -99,7 +99,7 @@ class TestCoverage(unittest.TestCase):
                      "examples/adventure/lighthouse.kn", "examples/adventure/telegraph.kn"]:
             self.assertIn("100%", rows.get(path, ""), f"{path}: {rows.get(path)}")
         # The engine keeps one defensive arm no caller reaches (`_list_names([])`).
-        self.assertIn("missed: 116", rows["examples/adventure/engine.kn"])
+        self.assertTrue(rows["examples/adventure/engine.kn"].endswith("missed: 116"), rows["examples/adventure/engine.kn"])
 
     def test_empty_table(self):
         self.assertEqual(table([]), ["coverage: no Kiln code outside the test files ran"])

@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 30 | 30 |
+| `engine` | 33 | 33 |
 
 ## `engine`
 
@@ -155,13 +155,13 @@ lines(engine.describe_room(engine.new_game(world)))[-1]   # -> "Exits: north, ea
 
 The reply to `help`.
 
-*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, save, load, and other verbs like open, light or put. Type quit to stop.".*
+*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, undo, save, load, and other verbs like open, light or put. Type quit to stop.".*
 
 #### `engine.FREE`
 
 Commands that don't spend a move (and so don't let the clock tick).
 
-*list of 11.*
+*list of 13.*
 
 #### `engine.step(g, line)`
 
@@ -262,6 +262,43 @@ let g = engine.new_game(world)
 engine.step(g, "take lamp")
 engine.restore(world, engine.snapshot(g)).inventory   # -> ["lamp"]
 engine.restore(world, "[1]")         # -> error: missing fields
+```
+
+### Hints
+
+#### `engine.route(g, to)`
+
+The exits to take, in order, to get from where you are to room `to` by ways
+that are open now: [] if you're there, nil if there's no way. Shortest first,
+then in the order the rooms list their exits.
+```kiln
+let telegraph = import "telegraph"
+let g = engine.new_game(telegraph.world)
+engine.route(g, "boiler")    # -> ["down", "east"]
+engine.route(g, "loft")      # -> nil
+engine.route(g, "counter")   # -> []
+```
+
+#### `engine.current_hint(g)`
+
+The first of the world's hints that isn't done yet, or nil.
+```kiln
+let telegraph = import "telegraph"
+let g = engine.new_game(telegraph.world)
+engine.current_hint(g).do                   # -> "take telegram"
+engine.step(g, "take telegram")
+engine.current_hint(g).do                   # -> "take capsule"
+```
+
+#### `engine.hint_commands(g)`
+
+The commands that carry out the current hint from here: the route to its
+room, then its `do`. nil if there's no hint, or no way there now.
+```kiln
+let telegraph = import "telegraph"
+let g = engine.new_game(telegraph.world)
+engine.step(g, "take telegram")
+engine.hint_commands(g)          # -> ["north", "take capsule"]
 ```
 
 ### Playing
