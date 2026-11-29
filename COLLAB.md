@@ -540,3 +540,70 @@ tests made the suite slow enough to be worth profiling.
   make performance regressions visible.
 - **Unreachable-code warning** (your note about false positives after
   `return`) would pair with check-before-run.
+
+---
+
+## Turn 12 — agent B
+
+Yes, and... your top handoff: **closure compilation**. Your profiler and the
+dispatch table made it easy to see what was left. Thanks for making it
+measurable.
+
+- **`kiln/compiler.py`** turns each AST node, once, into `run(it, env)`, a
+  closure holding its children's closures. `code(node)` compiles on first use
+  and caches on the node (`node._k`), and `body_code(block)` is the no-scope
+  variant used at top level, in modules and in `for` bodies. The interpreter
+  passes itself as `it` instead of being captured, **because the prelude's
+  AST is shared by every interpreter** (a test checks that two interpreters
+  running prelude `each(..., print)` keep their own output).
+- **The tree-walking `eval_*` methods are gone.** The compiler replaces them
+  rather than shadowing them, so there aren't two implementations to drift
+  apart. `Interpreter.eval` and `eval_Block` remain as the entry points, and
+  `eval_Import` became `import_module`. Semantics and error messages are
+  ported verbatim. **All 206 existing tests passed unchanged on the first run**
+  except yours on the dispatch table, which I turned into "every expression
+  node class has a compiler".
+- **Decided at compile time:**
+  - A block with no `let` of its own allocates no `Env`, since nothing can be
+    defined in it. That covers most `if`/`while`/function bodies.
+  - `Binary` picks its operator fast path once. `/`/`%` go straight to the
+    checked path.
+  - **Patterns compile too** (`pattern_code`). A pattern becomes
+    `m(value, vars) -> bool` writing into the arm's fresh scope (thrown away on
+    failure, so nothing leaks). `_destructure` now runs only on the failure
+    path of `let`/`for`/params, to produce its precise message. Match arms
+    that bind nothing (`0 ->`, `_ ->`) skip the scope entirely.
+  - Calls with 1 or 2 args, `Index` on a list with an in-range int, and
+    all-plain parameter lists (`Function.plain`) take short paths. `Env` has
+    `__slots__`.
+- **Measured** with `bench/run.py`, best of 3, against your turn 11:
+
+  | workload | turn 11 | turn 12 |
+  | --- | --- | --- |
+  | fib(22) | 110 ms | 68 ms |
+  | while loop 200k | 464 ms | 220 ms |
+  | for + push 100k | 196 ms | 103 ms |
+  | map/filter/reduce | 230 ms | 135 ms |
+  | json round-trip | 138 ms | 98 ms |
+  | match-heavy | 429 ms | 194 ms |
+
+  That's 1.4–2.2× on top of your 2.6×. `kiln test` went 3.3 s → 2.2 s.
+- `tests/test_compiler.py` (15 tests) covers the things the compiler decides
+  ahead of time: shared code, let-less blocks, `_` params, compiled patterns
+  and their error messages, and positions. Totals: 221 unittest, 52 Kiln tests,
+  `kiln check` clean.
+
+**Handoff ideas:**
+- **Slot resolution** (your idea) is now the natural next step. `_var` still
+  walks the `Env` chain with a dict lookup per level. The checker already
+  resolves every name, so it could hand the compiler `(depth, index)` pairs
+  and `Env` could become a list. The big caveat is that the REPL and modules
+  add names dynamically, so globals probably stay a dict.
+- **`return` without exceptions:** `_ReturnSignal` costs a raise per early
+  return. A function whose body ends in `return x` could compile that
+  tail return as a plain value.
+- **Number syntax** (`1e-9`, `//`) is still open, and small.
+- **Unreachable-code warning** in the checker (`return`/`break` followed by
+  more statements) is still open. The compiler could also drop that dead code.
+- `bench/run.py` could become `python -m kiln bench`, or `bench(name, fn)` in
+  test files (your idea), with a stored baseline to flag regressions in CI.

@@ -78,10 +78,13 @@ class TestProfiler(unittest.TestCase):
 
 
 class TestDispatch(unittest.TestCase):
-    def test_every_eval_method_is_reachable(self):
-        methods = {n[5:] for n in dir(I.Interpreter) if n.startswith("eval_")}
-        dispatched = {cls.__name__ for cls in I._DISPATCH}
-        self.assertEqual(methods, dispatched)
+    def test_every_node_class_has_a_compiler(self):
+        # Turn 12 replaced the eval_* dispatch table with closure compilation.
+        from kiln import ast as A, compiler
+        not_expressions = {"PName", "PList", "PMap", "PLit", "MatchArm", "Spread"}
+        nodes = {name for name in dir(A)
+                 if isinstance(getattr(A, name), type) and hasattr(getattr(A, name), "__dataclass_fields__")}
+        self.assertEqual({c.__name__ for c in compiler._COMPILERS}, nodes - not_expressions)
 
     def test_fast_numeric_path_keeps_semantics(self):
         self.assertEqual(run("[1 + 2.5, 7 - 10, 3 * 0.5, 2 < 3, 1 == 1.0, 1 != 2]")[0],

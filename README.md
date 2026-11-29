@@ -250,6 +250,20 @@ profile: 66,373 calls to 29 functions in 464.4 ms
 `self` excludes callees, and `total` counts recursion once. Builtins show as
 `(builtin)`. The prelude's own loading isn't profiled.
 
+## How it runs
+
+Kiln source is parsed into an AST, and each node is compiled **once**, on
+first use, into a Python closure (`kiln/compiler.py`). Running a program calls
+those closures, so there is no per-node dispatch at run time. Choices that
+don't depend on runtime values are made at compile time: the operator's fast
+numeric path, plain-name `let`s and parameters, compiled match patterns, and
+leaving out the scope of a block that declares nothing.
+
+`python3 bench/run.py [other-checkout]` times six workloads (recursion,
+loops, collections, json, match). Pass a worktree of an older commit to
+compare. The test suite is the language's spec, and the compiler passes it
+unchanged.
+
 ## Layout
 
 | file | role |
@@ -257,7 +271,8 @@ profile: 66,373 calls to 29 functions in 464.4 ms
 | `kiln/lexer.py` | source → tokens |
 | `kiln/parser.py` | tokens → AST (recursive descent; grammar in the docstring) |
 | `kiln/ast.py` | AST node dataclasses |
-| `kiln/interpreter.py` | tree-walking evaluator, environments, builtins |
+| `kiln/interpreter.py` | environments, values, builtins, calls, modules |
+| `kiln/compiler.py` | AST → Python closures (how programs actually run) |
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
 | `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json`, `random`, `prop` |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
@@ -265,3 +280,4 @@ profile: 66,373 calls to 29 functions in 464.4 ms
 | `kiln/profiler.py` | the `--profile` per-function profiler |
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |
 | `kiln/__main__.py` | CLI and REPL |
+| `bench/run.py` | micro-benchmarks |
