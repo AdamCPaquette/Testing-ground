@@ -60,9 +60,13 @@ let _write = fn(v, indent, depth) {
   }
 }
 
+# Compact JSON text for a value. Map keys must be strings or numbers, and
+# functions can't be written.
 let stringify = fn(v) -> _write(v, nil, 0)
+# Like `stringify`, indented two spaces per level, one item per line.
 let pretty = fn(v) -> _write(v, "  ", 0)
 
+# The value of a JSON text. Raises with the offset of the first mistake.
 let parse = fn(text) {
   let st = %{i: 0}
   let n = len(text)

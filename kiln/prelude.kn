@@ -2,41 +2,50 @@
 # Loaded into every interpreter before user code runs. Collection-first
 # argument order makes each of these pipe-friendly:  xs |> map(f) |> sum
 
+# A new list of `f(x)` for each item.
 let map = fn(xs, f) {
   let out = []
   for x in xs { push(out, f(x)) }
   out
 }
 
+# The items for which `keep(x)` is truthy, in order.
 let filter = fn(xs, keep) {
   let out = []
   for x in xs { if keep(x) { push(out, x) } }
   out
 }
 
+# Folds the list from the left: `f(f(acc, x0), x1)` and so on. `acc` is the start.
 let reduce = fn(xs, f, acc) {
   for x in xs { acc = f(acc, x) }
   acc
 }
 
+# Calls `f(x)` on each item for its effect, and returns `xs`, so it can sit in a pipeline.
 let each = fn(xs, f) {
   for x in xs { f(x) }
   xs
 }
 
+# The total of a list of numbers; 0 for an empty list.
 let sum = fn(xs) -> reduce(xs, fn(a, b) -> a + b, 0)
 
+# How many items satisfy `pred`.
 let count = fn(xs, pred) -> reduce(xs, fn(n, x) -> if pred(x) { n + 1 } else { n }, 0)
 
+# The first item satisfying `pred`, or nil.
 let find = fn(xs, pred) {
   for x in xs { if pred(x) { break x } }
 }
 
+# True if some item satisfies `pred` (stops at the first).
 let any = fn(xs, pred) {
   for x in xs { if pred(x) { return true } }
   false
 }
 
+# True if every item satisfies `pred` (true for an empty list).
 let all = fn(xs, pred) {
   for x in xs { if not pred(x) { return false } }
   true
@@ -46,6 +55,7 @@ let all = fn(xs, pred) {
 # showed it (via any + a closure) as the top cost in json.parse. Same meaning:
 # any(xs, fn(x) -> x == target).
 
+# A reversed copy.
 let reverse = fn(xs) {
   let out = []
   let i = len(xs) - 1
@@ -53,6 +63,7 @@ let reverse = fn(xs) {
   out
 }
 
+# The first `n` items (all of them if there are fewer).
 let take = fn(xs, n) {
   let out = []
   for x in xs {
@@ -62,6 +73,7 @@ let take = fn(xs, n) {
   out
 }
 
+# Everything after the first `n` items.
 let drop = fn(xs, n) {
   let out = []
   let i = 0
@@ -72,6 +84,8 @@ let drop = fn(xs, n) {
   out
 }
 
+# `[index, item]` pairs, counting from 0:
+#   for [i, x] in enumerate(xs) { ... }
 let enumerate = fn(xs) {
   let out = []
   let i = 0
@@ -79,6 +93,7 @@ let enumerate = fn(xs) {
   out
 }
 
+# `[a[i], b[i]]` pairs, as long as the shorter list.
 let zip = fn(a, b) {
   let out = []
   let i = 0
@@ -115,6 +130,7 @@ let tally = fn(xs) {
   out
 }
 
+# A map with the same keys and `f(value)` for each value.
 let map_values = fn(m, f) -> entries(m) |> map(fn([k, v]) -> [k, f(v)]) |> from_entries
 
 # -- turn 6: more of the stdlib, in Kiln ------------------------------------
@@ -124,17 +140,20 @@ let min = fn(xs) -> match xs {
   [] -> nil
   [first, ...rest] -> reduce(rest, fn(a, b) -> if b < a { b } else { a }, first)
 }
+# The largest of a list of numbers or strings; nil for an empty list.
 let max = fn(xs) -> match xs {
   [] -> nil
   [first, ...rest] -> reduce(rest, fn(a, b) -> if b > a { b } else { a }, first)
 }
 
+# `map`, then the resulting lists joined into one.
 let flat_map = fn(xs, f) {
   let out = []
   for x in xs { for y in f(x) { push(out, y) } }
   out
 }
 
+# The items without repeats, keeping the first of each.
 let uniq = fn(xs) {
   let seen = %{}
   let out = []
@@ -146,18 +165,25 @@ let uniq = fn(xs) {
 
 # Lines of text; a single final newline doesn't make an extra empty line.
 let lines = fn(s) -> if s == "" { [] } else { split(if ends_with(s, "\n") { slice(s, 0, -1) } else { s }, "\n") }
+# A string's characters, as a list of one-character strings.
 let chars = fn(s) -> [...s]
+# True if `sub` occurs in the string `s`.
 let contains_text = fn(s, sub) -> index_of(s, sub) != nil
 
+# `s` with spaces added on the left to make it `width` characters.
 let pad_left = fn(s, width) {
   let s = str(s)
   "{repeat(" ", max([0, width - len(s)]))}{s}"
 }
+# `s` with spaces added on the right to make it `width` characters.
 let pad_right = fn(s, width) {
   let s = str(s)
   "{s}{repeat(" ", max([0, width - len(s)]))}"
 }
 
 # -- turn 22: constants for the math builtins (sin cos tan atan2 exp log) -----
+
+# The ratio of a circle's circumference to its diameter.
 let pi = 3.141592653589793
+# 2 × pi: a full turn in radians.
 let tau = 2 * pi

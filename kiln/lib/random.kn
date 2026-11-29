@@ -19,6 +19,7 @@ let _A = 6364136223846793005
 let _C = 1442695040888963407
 let _HI = 4294967296                # 2^32
 
+# A new generator from an integer seed. The same seed gives the same sequence.
 let rng = fn(seed) {
   if type(seed) != "number" or floor(seed) != seed {
     error("random.rng: seed must be an integer, got {seed}")
@@ -46,10 +47,13 @@ let int = fn(r, lo, hi) {
   }
 }
 
+# A float in [0, 1), advancing `r`.
 let float = fn(r) -> next(r) / _HI
 
+# True or false with even odds, advancing `r`.
 let bool = fn(r) -> next(r) % 2 == 0
 
+# One item of a non-empty list, chosen evenly.
 let choice = fn(r, xs) {
   if len(xs) == 0 { error("random.choice: empty list") }
   xs[int(r, 0, len(xs) - 1)]

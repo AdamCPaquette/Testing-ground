@@ -82,8 +82,10 @@ let floats = fn(lo, hi) {
        fn(x) -> filter(uniq([target, round(x), round(x, 1)]), fn(c) -> c != x and c >= lo and c < hi))
 }
 
+# A generator of true and false; shrinks toward false.
 let bools = _gen(fn(r, _size) -> random.bool(r), fn(b) -> if b { [false] } else { [] })
 
+# A generator that always gives `v` (and never shrinks).
 let constant = fn(v) -> _gen(fn(_r, _size) -> v, fn(_v) -> [])
 
 # One of a list of values, shrinking toward the earlier ones.
@@ -181,7 +183,10 @@ let such_that = fn(g, pred) -> %{
 }
 
 let _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789 "
+# A generator of strings made of the characters in `alphabet`; shrinks
+# toward shorter strings and earlier characters.
 let strings_of = fn(alphabet) -> map_gen(lists(one_of(chars(alphabet))), fn(cs) -> join(cs, ""))
+# A generator of short strings of letters, digits and a few symbols.
 let strings = fn() -> strings_of(_ALPHABET)
 
 # -- running properties -------------------------------------------------------
@@ -233,6 +238,8 @@ let check = fn(g, prop, opts) {
   %{ok: true, runs: o.runs}
 }
 
+# A one-paragraph description of a `check` result: how many cases passed,
+# or the minimal failing case, its error and the seed to replay it.
 let report = fn(res) {
   let note = if res.shrinks == 0 { "" } else {
     "   <- shrunk {res.shrinks} time{if res.shrinks == 1 { "" } else { "s" }} from {_show(res.original)}"
@@ -242,11 +249,14 @@ let report = fn(res) {
   "  reason:   {res.reason}"
 }
 
+# `forall` with options (`runs`, `seed`, `size`, ...), as for `check`.
 let forall_with = fn(opts, g, prop) -> match check(g, prop, opts) {
   %{ok: true} -> true
   res -> error(report(res))
 }
 
+# Checks a property and raises the `report` if it fails, so it works inside
+# `test`.
 let forall = fn(g, prop) -> forall_with(%{}, g, prop)
 
 # Register a property as a test for `python -m kiln test`.

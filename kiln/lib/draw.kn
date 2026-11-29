@@ -79,6 +79,8 @@ let histogram = fn(xs, bins, width) {
 # Dot bit for pixel (dx, dy) inside a cell: dx in 0..1, dy in 0..3.
 let _BITS = [[1, 2, 4, 64], [8, 16, 32, 128]]
 
+# A blank braille canvas of `cols` × `rows` characters, that is 2 × `cols`
+# by 4 × `rows` pixels.
 let canvas = fn(cols, rows) {
   if cols < 1 or rows < 1 { error("draw.canvas: size must be at least 1x1, got {cols}x{rows}") }
   %{cols: cols, rows: rows, width: cols * 2, height: rows * 4, cells: map(range(cols * rows), fn(_i) -> 0)}
@@ -97,6 +99,7 @@ let dot = fn(c, x, y) {
   c
 }
 
+# True if the pixel at (`x`, `y`) is on.
 let is_set = fn(c, x, y) {
   if x < 0 or y < 0 or x >= c.width or y >= c.height { return false }
   (c.cells[(y // 4) * c.cols + x // 2] // _BITS[x % 2][y % 4]) % 2 == 1
@@ -151,6 +154,8 @@ let render = fn(c) {
 # lit unless it is false, nil, 0 or " ", so rows of 0/1 or of text both work.
 let _lit = fn(v) -> not (v == false or v == nil or v == 0 or v == " ")
 
+# A grid (a list of rows) drawn in braille. A cell is lit unless it is false,
+# nil, 0 or a space.
 let bitmap = fn(grid) {
   let h = len(grid)
   let w = if h == 0 { 0 } else { max(map(grid, len)) }
@@ -225,33 +230,41 @@ let scatter = fn(points, cols, rows) {
 #   draw.hline(s, 9, 1, 4, "─")
 #   print(draw.show(s))                       # trailing spaces are trimmed
 
+# A blank text sheet of `cols` × `rows` character cells.
 let sheet = fn(cols, rows) {
   if cols < 1 or rows < 1 { error("draw.sheet: size must be at least 1x1, got {cols}x{rows}") }
   %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " ")), joins: %{}}
 }
 
+# Sets one cell to `ch` (clipped if off the sheet), and returns the sheet.
 let put = fn(s, x, y, ch) {
   if x >= 0 and y >= 0 and x < s.cols and y < s.rows { s.cells[y][x] = ch }
   s
 }
 
+# The character at (`x`, `y`), or nil off the sheet.
 let get = fn(s, x, y) -> if x >= 0 and y >= 0 and x < s.cols and y < s.rows { s.cells[y][x] } else { nil }
 
+# Writes `text` across from (`x`, `y`), one character per cell.
 let write = fn(s, x, y, text) {
   for [i, ch] in enumerate(chars(text)) { put(s, x + i, y, ch) }
   s
 }
 
+# Overwrites `n` cells going right from (`x`, `y`) with `ch`.
+# Use `link` instead for a line that joins what it meets.
 let hline = fn(s, x, y, n, ch) {
   for i in range(n) { put(s, x + i, y, ch) }
   s
 }
 
+# Overwrites `n` cells going down from (`x`, `y`) with `ch`.
 let vline = fn(s, x, y, n, ch) {
   for i in range(n) { put(s, x, y + i, ch) }
   s
 }
 
+# The box styles: corner, edge and side characters for each.
 let BOX_STYLES = %{
   light: ["┌", "┐", "└", "┘", "─", "│"],
   heavy: ["┏", "┓", "┗", "┛", "━", "┃"],

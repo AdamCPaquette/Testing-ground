@@ -1,0 +1,235 @@
+# kiln doc: API reference pages for Kiln modules, built from their comments.
+#
+#   python -m kiln doc kiln/lib/json.kn kiln/lib/draw.kn -o docs/api.md
+#   python -m kiln doc kiln/lib/*.kn --check docs/api.md    # exit 1 if stale
+#   python -m kiln doc kiln/lib/draw.kn                     # print to stdout
+#
+# It reads the source line by line, so comments are the documentation:
+#   - The comment block at the top of a file describes the module.
+#   - A comment block directly above a `let` describes that definition.
+#   - A `# -- title ---` line starts a section.
+# Comment lines indented by two or more spaces become code blocks.
+#
+# Only real exports are listed: each module is imported (in a sandbox that
+# can only import) and its export map decides what's public. That map also
+# gives each value's type, and the source gives each function's parameters.
+# Names that start with `_` are private and left out.
+
+let USAGE = "usage: python -m kiln doc <module.kn>... [-o out.md | --check out.md]"
+
+let _starts_comment = fn(line) -> starts_with(trim(line), "#")
+
+# The text of a comment line, without its `#` and one following space.
+let comment_text = fn(line) {
+  let t = trim(line)
+  let body = slice(t, 1)
+  if starts_with(body, " ") { slice(body, 1) } else { body }
+}
+
+let _section_title = fn(text) -> match text {
+  _ if starts_with(text, "-- ") -> {
+    let words = split(slice(text, 3)) |> filter(fn(w) -> not all(chars(w), fn(c) -> c == "-"))
+    # "turn 22: constants for ..." -> "Constants for ...": history isn't API.
+    let ws = match words {
+      ["turn", n, ...rest] if ends_with(n, ":") and len(rest) > 0 -> rest
+      _ -> words
+    }
+    let n = len(ws)
+    if n >= 2 and ws[n - 2] == "(turn" { ws = slice(ws, 0, n - 2) }   # "... (turn 24)"
+    if len(ws) == 0 { nil } else { upper(slice(ws[0], 0, 1)) + slice(join(ws, " "), 1) }
+  }
+  _ -> nil
+}
+
+# Comment text lines as Markdown: lines indented two or more spaces become
+# fenced code, and the rest is prose (each line kept, so lists survive).
+let prose = fn(texts) {
+  let out = []
+  let code = false
+  for t in texts {
+    let is_code = starts_with(t, "  ")
+    if is_code and not code { push(out, "```kiln") }
+    if code and not is_code { push(out, "```") }
+    code = is_code
+    push(out, if is_code { slice(t, 2) } else { t })
+  }
+  if code { push(out, "```") }
+  # Drop leading/trailing blank lines.
+  while len(out) > 0 and trim(out[0]) == "" { out = slice(out, 1) }
+  while len(out) > 0 and trim(out[-1]) == "" { out = slice(out, 0, -1) }
+  join(out, "\n")
+}
+
+# The text between `fn(` and its matching `)`, or nil if `rest` isn't a fn.
+let params_of = fn(rest) {
+  if not starts_with(rest, "fn(") { return nil }
+  let depth = 0
+  let cs = chars(rest)
+  for i in range(2, len(cs)) {
+    let c = cs[i]
+    if c == "(" or c == "[" or c == "\{" { depth = depth + 1 }
+    if c == ")" or c == "]" or c == "}" {
+      depth = depth - 1
+      if depth == 0 { return slice(rest, 3, i) }
+    }
+  }
+  nil
+}
+
+# A module's source as [header, items]. Items are %{kind: "section", title}
+# or %{kind: "def", name, params, doc}.
+let scan = fn(src) {
+  let ls = lines(src)
+  let i = 0
+  let header = []
+  while i < len(ls) and _starts_comment(ls[i]) and _section_title(comment_text(ls[i])) == nil {
+    push(header, comment_text(ls[i]))
+    i = i + 1
+  }
+  let items = []
+  let pending = []                       # the comment block just above
+  while i < len(ls) {
+    let line = ls[i]
+    i = i + 1
+    if _starts_comment(line) and not starts_with(line, " ") {
+      let text = comment_text(line)
+      match _section_title(text) {
+        nil -> push(pending, text)
+        title -> {
+          push(items, %{kind: "section", title})
+          pending = []
+        }
+      }
+    } else if starts_with(line, "let ") {
+      let rest = slice(line, 4)
+      let eq = index_of(rest, " = ")
+      if eq != nil {
+        let name = slice(rest, 0, eq)
+        let value = slice(rest, eq + 3)
+        if not starts_with(value, "import ") {      # a re-exported module isn't API
+          push(items, %{kind: "def", name, params: params_of(value), doc: pending})
+        }
+      }
+      pending = []
+    } else {
+      pending = []
+    }
+  }
+  [header, items]
+}
+
+let _module_name = fn(path) {
+  let base = split(path, "/")[-1]
+  if ends_with(base, ".kn") { slice(base, 0, -3) } else { base }
+}
+
+# The module's exports, imported in a sandbox that may only import.
+let exports_of = fn(path) {
+  let box = context(%{allow: ["import"]})
+  eval(box, "import " + repr(path))
+}
+
+let _describe = fn(value) -> match type(value) {
+  "fn" -> "function"
+  "list" -> "list of {len(value)}"
+  "map" -> "map: {join(sort(keys(value)), ", ")}"
+  "string" -> "string {repr(value)}"
+  t -> "{t} {repr(value)}"
+}
+
+# One module's Markdown, and its counts [exported, documented].
+let render = fn(path, src) {
+  let mod = _module_name(path)
+  let prelude = mod == "prelude"
+  let exports = exports_of(path)
+  let [header, items] = scan(src)
+  let out = ["## {if prelude { "The prelude" } else { "`{mod}`" }}", ""]
+  if len(header) > 0 { push(out, prose(header)); push(out, "") }
+  let seen = []
+  let documented = 0
+  let section = nil                      # printed only once it has a definition
+  for item in items {
+    match item {
+      %{kind: "section", title} -> { section = title }
+      %{kind: "def", name, params, doc} if not starts_with(name, "_") and has(exports, name) and not contains(seen, name) -> {
+        push(seen, name)
+        if section != nil {
+          push(out, "### {section}")
+          push(out, "")
+          section = nil
+        }
+        let value = exports[name]
+        let qualified = if prelude { name } else { "{mod}.{name}" }
+        let sig = if type(value) == "fn" and params != nil { "{qualified}({params})" } else { qualified }
+        push(out, "#### `{sig}`")
+        push(out, "")
+        let kind = if type(value) == "fn" { "" } else { _describe(value) + ". " }
+        if len(doc) > 0 {
+          documented = documented + 1
+          push(out, prose(doc))
+          push(out, "")
+          if kind != "" { push(out, "*{trim(kind)}*"); push(out, "") }
+        } else {
+          push(out, "*{kind}Undocumented.*")
+          push(out, "")
+        }
+      }
+      _ -> nil
+    }
+  }
+  [join(out, "\n"), len(seen), documented]
+}
+
+# The whole page for a list of module paths, and a summary line per module.
+let page = fn(paths) {
+  let parts = []
+  let summary = []
+  for path in paths {
+    let [text, n, documented] = render(path, read_file(path))
+    push(parts, text)
+    push(summary, [_module_name(path), n, documented])
+  }
+  let rows = summary |> map(fn([m, n, d]) -> "| `{m}` | {n} | {d} |")
+  let intro = join([
+    "# Kiln API reference",
+    "",
+    "Generated by `python -m kiln doc` (`kiln/doc.kn`) from the modules' own",
+    "comments. Don't edit it by hand: a test re-runs the generator with `--check`.",
+    "Builtins written in Python (`len`, `print`, `split`, ...) are listed in the README.",
+    "",
+    "| module | exports | documented |",
+    "|---|---|---|",
+    ...rows,
+  ], "\n")
+  [intro + "\n\n" + join(parts, "\n\n") + "\n", summary]
+}
+
+let main = fn(argv) {
+  let [paths, mode, out] = match argv {
+    [] -> {
+      eprint(USAGE)
+      exit(2)
+    }
+    _ if len(argv) >= 3 and argv[-2] == "-o" -> [slice(argv, 0, -2), "write", argv[-1]]
+    _ if len(argv) >= 3 and argv[-2] == "--check" -> [slice(argv, 0, -2), "check", argv[-1]]
+    _ -> [argv, "print", nil]
+  }
+  let [text, summary] = page(paths)
+  let counts = summary |> map(fn([m, n, d]) -> "{m} {d}/{n}") |> join(", ")
+  match mode {
+    "print" -> print(text)
+    "write" -> {
+      write_file(out, text)
+      print("wrote {out} (documented: {counts})")
+    }
+    "check" -> {
+      if not exists(out) or read_file(out) != text {
+        eprint("doc: {out} is out of date (re-run with -o {out})")
+        exit(1)
+      }
+      print("{out} is up to date (documented: {counts})")
+    }
+  }
+}
+
+main(args())
