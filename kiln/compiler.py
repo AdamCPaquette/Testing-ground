@@ -371,8 +371,9 @@ def _assign(n):
     return run
 
 
-def _block(n):
-    body = body_code(n)
+def _block(n, tail=False):
+    body = _sequence([code(s) for s in n.body[:-1]] + [tail_code(n.body[-1])]) if tail and n.body \
+        else body_code(n)
     if not any(isinstance(s, A.Let) for s in n.body):
         return body                           # nothing is ever defined here: no Env needed
     def run(it, env):
@@ -380,16 +381,45 @@ def _block(n):
     return run
 
 
+# -- tail position (turn 13) -------------------------------------------------------
+# `return e` raises _ReturnSignal, which costs ~0.5us per call. When the return
+# is in *tail position* of a function body (the body's last statement, or the
+# last statement of an if-branch or match arm that is itself in tail position),
+# returning is the same as just evaluating `e`, so it compiles to that.
+# Loops are not tail positions: a `return` inside `while` still has to unwind it.
+
+def tail_code(node):
+    """Compile `node` as the value of a function body (tail position)."""
+    try:
+        return node._kt
+    except AttributeError:
+        pass
+    cls = node.__class__
+    if cls is A.Return:
+        k = code(node.value)
+    elif cls is A.Block:
+        k = _block(node, tail=True)
+    elif cls is A.If:
+        k = _if(node, tail=True)
+    elif cls is A.Match:
+        k = _match(node, tail=True)
+    else:
+        k = code(node)
+    node._kt = k
+    return k
+
+
 # -- control flow ------------------------------------------------------------------
 
-def _if(n):
-    cond, then = code(n.cond), code(n.then)
+def _if(n, tail=False):
+    sub = tail_code if tail else code
+    cond, then = code(n.cond), sub(n.then)
     if n.else_ is None:
         def if_(it, env):
             c = cond(it, env)
             return None if c is None or c is False else then(it, env)
         return if_
-    else_ = code(n.else_)
+    else_ = sub(n.else_)
     def if_else(it, env):
         c = cond(it, env)
         return else_(it, env) if c is None or c is False else then(it, env)
@@ -441,12 +471,13 @@ def _for(n):
     return run
 
 
-def _match(n):
+def _match(n, tail=False):
+    sub = tail_code if tail else code
     subject, line = code(n.subject), n.line
     # (matcher, needs_scope) per alternative; an arm that binds nothing
     # (`0 ->`, `"quit" ->`, `_ ->`) runs in env itself, with no Env to allocate.
     arms = [([(pattern_code(p), not _binds_nothing(p)) for p in arm.patterns],
-             None if arm.guard is None else code(arm.guard), code(arm.body))
+             None if arm.guard is None else code(arm.guard), sub(arm.body))
             for arm in n.arms]
     def run(it, env):
         v = subject(it, env)

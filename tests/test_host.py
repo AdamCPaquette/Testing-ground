@@ -107,7 +107,9 @@ class TestCommandLine(unittest.TestCase):
 
     def test_checker_knows_io_arity(self):
         self.assertEqual([d.msg for d in check("read_file()")], ["read_file() takes 1 arg, got 0"])
-        self.assertEqual(check('read_line(); read_line("> "); exit(); exit(1)'), [])
+        # Errors only: since turn 15 the second exit() is (rightly) an unreachable-code warning.
+        errors = [d for d in check('read_line(); read_line("> "); exit(); exit(1)') if d.severity == "error"]
+        self.assertEqual(errors, [])
 
 
 class TestExamples(unittest.TestCase):

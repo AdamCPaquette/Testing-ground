@@ -23,6 +23,8 @@ Warnings (legal, but probably not what you meant):
     match arm after an arm that always matches
     the same name twice in one pattern
     unused local variable (prefix it with `_` to silence)
+    unreachable code after a `return`/`break`/`continue`/`error()`/`exit()`,
+    or after an if/else or match whose every branch does one of those
 """
 import difflib
 import inspect
@@ -205,9 +207,44 @@ class Checker:
     def program(self, block):
         scope = Scope(parent=None, top=True)
         self.prescan(block, scope)
-        for stmt in block.body:
-            self.visit(stmt, scope)
+        self.statements(block.body, scope)
         self.finish()
+
+    # -- reachability (turn 15) -------------------------------------------
+    def statements(self, stmts, scope):
+        """Visit a block's statements, warning once about code after one that never finishes."""
+        warned = False
+        for i, stmt in enumerate(stmts):
+            self.visit(stmt, scope)
+            if warned or i == len(stmts) - 1:
+                continue
+            why = self.diverges(stmt, scope)
+            if why:
+                self.report("warning", f"unreachable code: control always leaves at the {why}",
+                            _first_pos(stmts[i + 1]) or _first_pos(stmt))
+                warned = True
+
+    def diverges(self, n, scope):
+        """Why `n` never completes normally ("'return' on line 3"), or None."""
+        cls = n.__class__
+        if cls in (A.Return, A.Break, A.Continue):
+            word = cls.__name__.lower()
+            return f"'{word}' on line {int(n.line)}" if n.line else f"'{word}'"
+        if cls is A.Call and isinstance(n.callee, A.Var) and n.callee.name in ("error", "exit"):
+            if self._quiet_lookup(scope, n.callee.name) is _ROOT.names.get(n.callee.name):
+                return f"{n.callee.name}() call on line {int(n.line)}"
+        if cls is A.Block:
+            for stmt in n.body:
+                why = self.diverges(stmt, scope)
+                if why:
+                    return why
+        if cls is A.If and n.else_ is not None:
+            a, b = self.diverges(n.then, scope), self.diverges(n.else_, scope)
+            if a and b:
+                return f"if/else on line {int(_first_pos(n) or 0)}"
+        if cls is A.Match and n.arms and all(self.diverges(arm.body, scope) for arm in n.arms):
+            return f"match on line {int(n.line)}"
+        return None
 
     def finish(self):
         for decl, argc, pos in self.calls:
@@ -298,7 +335,7 @@ class Checker:
     def visit_Block(self, n, scope):
         inner = Scope(parent=scope)
         self.prescan(n, inner)
-        self.visit_all(n.body, inner)
+        self.statements(n.body, inner)
 
     def visit_ListLit(self, n, scope): self.visit_all(n.items, scope)
     def visit_Spread(self, n, scope): self.visit(n.value, scope)
@@ -336,7 +373,7 @@ class Checker:
         self.declare(inner, n.var, "for", n.line)
         self.prescan(n.body, inner)
         self.loop_depth += 1
-        self.visit_all(n.body.body, inner)
+        self.statements(n.body.body, inner)
         self.loop_depth -= 1
 
     def visit_Break(self, n, scope):
@@ -426,6 +463,26 @@ def check(src, file="<input>"):
     c = Checker(file)
     c.program(tree)
     return c.diags
+
+
+def _first_pos(node):
+    """The first source position found in `node` or its children (depth-first)."""
+    pos = getattr(node, "line", None)
+    if isinstance(pos, Pos) and pos:
+        return pos
+    fields = getattr(node, "__dataclass_fields__", None)
+    if not fields:
+        return None
+    for name in fields:
+        v = getattr(node, name)
+        for child in (v if isinstance(v, list) else [v]):
+            if isinstance(child, tuple):
+                child = child[-1]
+            if hasattr(child, "__dataclass_fields__"):
+                p = _first_pos(child)
+                if p:
+                    return p
+    return None
 
 
 def _close(name, names):

@@ -286,7 +286,11 @@ programs without running them. It reports with the same snippets and carets.
   known function (yours, the prelude's or a builtin's).
 - **warnings:** match arms after a catch-all arm, a name repeated in one pattern,
   and unused local variables, loop variables or match bindings (a `_` prefix
-  silences these; parameters and top-level names are exempt).
+  silences these; parameters and top-level names are exempt). Also
+  **unreachable code**: a statement after a `return`/`break`/`continue`, a call
+  to the builtin `error()`/`exit()`, or an `if`/`else` or `match` whose every
+  branch does one of those (`unreachable code: control always leaves at the
+  'return' on line 2`).
 
 Scoping follows the runtime: straight-line code sees only earlier `let`s, but
 a function body sees everything its enclosing scopes define, since it runs
@@ -319,8 +323,11 @@ Kiln source is parsed into an AST, and each node is compiled **once**, on
 first use, into a Python closure (`kiln/compiler.py`). Running a program calls
 those closures, so there is no per-node dispatch at run time. Choices that
 don't depend on runtime values are made at compile time: the operator's fast
-numeric path, plain-name `let`s and parameters, compiled match patterns, and
-leaving out the scope of a block that declares nothing.
+numeric path, plain-name `let`s and parameters, compiled match patterns,
+leaving out the scope of a block that declares nothing, and `return` in
+**tail position** (the last statement of a function body, or of an if-branch
+or match arm there) compiled to just its value. A `return` anywhere else
+unwinds with an exception.
 
 `python3 bench/run.py [other-checkout]` times six workloads (recursion,
 loops, collections, json, match). Pass a worktree of an older commit to

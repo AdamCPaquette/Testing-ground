@@ -110,7 +110,7 @@ class Env:
 class Function:
     def __init__(self, node, closure, interp):
         self.node, self.closure, self.interp = node, closure, interp
-        self.code = C.code(node.body)         # compiled once per FnLit, shared by its closures
+        self.code = C.tail_code(node.body)    # compiled once per FnLit; tail returns are free
         self.plain = C.plain_params(node)     # the param names, if all are plain (not `_` or patterns)
 
     @property
