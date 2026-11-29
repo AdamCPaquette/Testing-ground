@@ -15,6 +15,10 @@ enclosing scopes ever define, which is what makes mutual recursion work:
 Errors (the program would fail if it reached them):
     undefined name / assignment to an undefined name (with "did you mean")
     name used before its `let`
+    calling a function before a name its body needs is defined: in
+    `let f = fn() -> b; f(); let b = 1` the body may mention b (it runs
+    later), but f() runs it now, and b isn't there yet. Calls are followed
+    through other named functions.
     `break` / `continue` outside a loop
     calling a known function with the wrong number of arguments
     `import` of a module that can't be found, or of a name it doesn't export
@@ -50,6 +54,18 @@ class Decl:
     reassigned: bool = False
     used: bool = False
     exports: dict = None      # for `let m = import "x"`: export name -> arity or None
+    fn: "FnInfo" = None       # for `let f = fn(...)`: what calling f needs (turn 33)
+
+
+@dataclass(eq=False)
+class FnInfo:
+    """What running a function needs, for the call-too-early check (turn 33).
+
+    `needs` are names its body reads across its own boundary that were still
+    pending (declared later) where it was defined: (decl, scope, line).
+    `calls` are the named functions its body calls, followed transitively."""
+    needs: list = field(default_factory=list)
+    calls: list = field(default_factory=list)
 
 
 @dataclass(eq=False)
@@ -143,6 +159,8 @@ class Checker:
         self.calls = []                  # (decl, argc, pos), checked once reassignments are known
         self.locals = []                 # decls that may be reported as unused
         self.loop_depth = 0
+        self.fn_stack = []               # FnInfo of each function body being visited
+        self.early = set()               # (call pos, decl) already reported
 
     def report(self, severity, msg, pos):
         self.diags.append(Diagnostic(severity, msg, pos))
@@ -173,6 +191,8 @@ class Checker:
                 return s.names[name]
             if name in s.pending:
                 if later:
+                    if self.fn_stack:           # ...unless the function is called too soon
+                        self.fn_stack[-1].needs.append((s.pending[name], s, pos))
                     return s.pending[name]      # defined by the time this code runs
                 too_early = True
             if s.is_fn:
@@ -295,6 +315,8 @@ class Checker:
     def visit_Let(self, n, scope):
         self.visit(n.value, scope)
         self.declare(scope, n.name, "let", n.line, n.value)
+        if isinstance(n.name, str) and isinstance(n.value, A.FnLit):
+            scope.names[n.name].fn = self.last_fn
         if isinstance(n.value, A.Import):
             self.bind_import(scope, n.name, n.value)
 
@@ -400,7 +422,11 @@ class Checker:
         for p in n.params:
             self.declare(inner, p, "param", n.line)
         saved, self.loop_depth = self.loop_depth, 0     # loops don't reach into functions
+        info = FnInfo()
+        self.fn_stack.append(info)
         self.visit(n.body, inner)
+        self.fn_stack.pop()
+        self.last_fn = info
         self.loop_depth = saved
 
     def visit_Match(self, n, scope):
@@ -447,6 +473,63 @@ class Checker:
             decl = self._quiet_lookup(scope, callee.name)
             if decl is not None:
                 self.calls.append((decl, argc, callee.line or pos))
+                if self.fn_stack:
+                    self.fn_stack[-1].calls.append(decl)
+                self.too_early(decl, scope, callee.line or pos)
+
+    def too_early(self, decl, scope, pos):
+        """Report a call that runs a function body before a name it needs exists."""
+        def runs_now(target):         # is `target` this call's activation, not a later one?
+            s = scope
+            while s is not None:
+                if s is target:
+                    return True
+                if s.is_fn:
+                    return False
+                s = s.parent
+            return False
+        todo, seen, path = [(decl, [decl.name])], set(), {}
+        while todo:
+            d, via = todo.pop()
+            if id(d) in seen or d.fn is None or d.reassigned:
+                continue
+            seen.add(id(d))
+            for need, where, use in d.fn.needs:
+                if where.pending.get(need.name) is not need or not runs_now(where):
+                    continue
+                # Not defined here yet, but an outer definition may answer the
+                # lookup in the meantime. One beyond a function boundary may or
+                # may not exist yet, so the enclosing function inherits the need
+                # and its own callers decide.
+                found = self._outer(where.parent, need.name)
+                if found == "defined":
+                    continue
+                if found is not None:
+                    if self.fn_stack:
+                        self.fn_stack[-1].needs.append((found[0], found[1], use))
+                    continue
+                if (pos, id(need)) not in self.early:
+                    self.early.add((pos, id(need)))
+                    chain = " -> ".join(via)
+                    through = f" (through {chain})" if len(via) > 1 else ""
+                    self.report("error", f"{decl.name}() is called before '{need.name}' is defined: "
+                                f"its body uses '{need.name}' on line {int(use)}{through}", pos)
+            todo.extend((c, via + [c.name]) for c in d.fn.calls)
+
+    def _outer(self, scope, name):
+        """How `name` resolves from `scope` outward, for too_early: "defined",
+        (decl, scope) for a definition still pending beyond a function boundary,
+        or None if nothing defines it in time."""
+        s, crossed = scope, False
+        while s is not None:
+            if name in s.names:
+                return "defined"
+            if name in s.pending and crossed:
+                return (s.pending[name], s)
+            if s.is_fn:
+                crossed = True
+            s = s.parent
+        return "defined" if name in _ROOT.names else None
 
     def _quiet_lookup(self, scope, name):
         s = scope

@@ -584,8 +584,20 @@ programs without running them. It reports with the same snippets and carets.
 
 Scoping follows the runtime: straight-line code sees only earlier `let`s, but
 a function body sees everything its enclosing scopes define, since it runs
-later. So mutual recursion is fine, while `print(y); let y = 1` is not. The
-exit status is 1 if there are errors. Every `.kn` file in this repo checks
+later. So mutual recursion is fine, while `print(y); let y = 1` is not.
+
+That "later" can come too soon. In `let f = fn() -> b; f(); let b = 1`, f's
+body may mention `b`, but `f()` runs it before `b` exists. The checker follows
+calls through named functions and reports `f() is called before 'b' is
+defined: its body uses 'b' on line 1`. If an outer `b` exists in the
+meantime, the call is fine.
+
+A test makes sure the checker is right about names:
+`tests/test_check_agrees.py` generates scope-heavy programs where every line
+runs and requires `kiln check` to report a scope error exactly when running
+the program hits one, with no false alarms and nothing missed. Its first run
+found the too-early call, which the checker had been missing (17 of 3,000
+programs). The exit status is 1 if there are errors. Every `.kn` file in this repo checks
 clean, and a test keeps it that way.
 
 Running a file or `-e` snippet checks it first. If there are **errors** (not
