@@ -358,7 +358,11 @@ property failed after 28 tests (seed 1)
 - Generators: `ints(lo, hi)`, `floats(lo, hi)`, `bools`, `constant(v)`,
   `one_of(xs)`, `lists(g)`, `tuple([g, ...])`, `record(%{k: g})`, `strings()`,
   `strings_of(alphabet)`, `map_gen(g, f)`, `such_that(g, pred)`. Everything
-  built from them, including `map_gen` and `such_that`, shrinks.
+  built from them, including `map_gen` and `such_that`, shrinks. Lists of
+  `ints` also shrink by **trading** between two elements: merging them, or
+  moving value so one sits at the bound. That keeps the sum the same, so
+  sum-like properties reach a minimal example (`sum(xs) <= 100` over
+  `ints(0, 60)` shrinks to `[60, 41]`, not a 13-element list summing to 101).
 - Runners: `forall(g, p)` raises on failure, `forall_with(%{runs, seed, max_size}, g, p)`
   takes options, `check(g, p, opts)` returns a result map instead of raising,
   and `property(name, g, p)` registers a test. `sample(g, n)` shows example values.

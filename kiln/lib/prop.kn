@@ -55,7 +55,24 @@ let ints = fn(lo, hi) {
     let radius = max([size, floor((hi - lo) * size / 100)])
     random.int(r, max([lo, target - radius]), min([hi, target + radius]))
   }
-  _gen(draw, fn(x) -> _shrink_int(x, target))
+  let g = _gen(draw, fn(x) -> _shrink_int(x, target))
+  %{...g, combine: fn(a, b) -> _combine_ints(a, b, lo, hi)}
+}
+
+# Sum-preserving replacements for two list elements a, b (turn 21), tried by
+# `lists` after its other shrinks. Without these, a property like "sum <= 100"
+# gets stuck: every single-element shrink lowers the sum and passes, so the
+# shrinker stops at a long list summing to 101. Merging two elements (or, when
+# their sum is out of range, moving mass so the first is at the bound) keeps
+# the sum and lets the list get shorter: it ends at e.g. [60, 41].
+# Each result is a list of 1 (merged) or 2 (rebalanced) raw values.
+let _combine_ints = fn(a, b, lo, hi) {
+  let s = a + b
+  if s >= lo and s <= hi { return [[s]] }
+  let cap = if s > hi { hi } else { lo }
+  let rest = s - cap
+  # Only move toward the bound (so this can't cycle) and stay in range.
+  if a == cap or rest < lo or rest > hi { [] } else { [[cap, rest]] }
 }
 
 # Floats in [lo, hi), shrinking toward the whole number nearest 0, then to whole numbers.
@@ -96,6 +113,26 @@ let lists = fn(g) -> %{
         let copy = [...raw]
         copy[i] = smaller
         push(out, copy)
+      }
+    }
+    if has(g, "combine") {                          # trade between two elements (see _combine_ints)
+      let pairs = if n <= 12 {
+        flat_map(range(n), fn(i) -> map(range(i + 1, n), fn(j) -> [i, j]))
+      } else {
+        map(range(n - 1), fn(i) -> [i, i + 1])     # long lists: neighbours only
+      }
+      for [i, j] in pairs {
+        for replacement in g.combine(raw[i], raw[j]) {
+          let copy = [...raw]
+          copy[i] = replacement[0]
+          match replacement {
+            [_] -> push(out, [...slice(copy, 0, j), ...slice(copy, j + 1)])   # merged: drop j
+            [_, b] -> {
+              copy[j] = b
+              push(out, copy)
+            }
+          }
+        }
       }
     }
     out

@@ -104,7 +104,11 @@ for src in attempts {
 
 # %% Property testing
 # The `prop` module generates inputs and shrinks failures to a minimal case.
-# Here is a deliberately false claim: every list is already sorted.
+# Here are two deliberately false claims: every list is already sorted, and no
+# list of numbers up to 60 sums past 100. The second needs shrink steps that
+# move value between elements, which is how it gets down to two numbers.
 let prop = import "prop"
-let result = prop.check(prop.lists(prop.ints(0, 100)), fn(xs) -> xs == sort(xs), %{})
-print(prop.report(result))
+let sorted = prop.check(prop.lists(prop.ints(0, 100)), fn(xs) -> xs == sort(xs), %{})
+let small_sum = prop.check(prop.lists(prop.ints(0, 60)), fn(xs) -> sum(xs) <= 100, %{})
+print(prop.report(sorted))
+print(prop.report(small_sum))

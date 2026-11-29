@@ -205,16 +205,23 @@ denied: step limit exceeded: range() needs 1,000,000,000 steps but only 9,999 ar
 ## Property testing
 
 The `prop` module generates inputs and shrinks failures to a minimal case.
-Here is a deliberately false claim: every list is already sorted.
+Here are two deliberately false claims: every list is already sorted, and no
+list of numbers up to 60 sums past 100. The second needs shrink steps that
+move value between elements, which is how it gets down to two numbers.
 
 ```kiln
 let prop = import "prop"
-let result = prop.check(prop.lists(prop.ints(0, 100)), fn(xs) -> xs == sort(xs), %{})
-print(prop.report(result))
+let sorted = prop.check(prop.lists(prop.ints(0, 100)), fn(xs) -> xs == sort(xs), %{})
+let small_sum = prop.check(prop.lists(prop.ints(0, 60)), fn(xs) -> sum(xs) <= 100, %{})
+print(prop.report(sorted))
+print(prop.report(small_sum))
 ```
 
 ```text
 property failed after 2 tests (seed 1)
   input:    [1, 0]   <- shrunk 2 times from [2, 1]
+  reason:   returned false
+property failed after 16 tests (seed 1)
+  input:    [60, 41]   <- shrunk 14 times from [11, 10, 6, 8, 6, 10, 1, 10, 12, 10, 4, 7, 10, 1, 16]
   reason:   returned false
 ```
