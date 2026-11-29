@@ -60,6 +60,7 @@ let new_game = fn(world) -> %{
   moves: 0,
   over: false,
   history: [],     # [command, snapshot] pairs for `undo`; never saved
+  undone: [],      # commands `undo` took back, latest last, for `redo` (turn 55)
 }
 
 # How many moves `undo` can take back.
@@ -225,7 +226,7 @@ let _apply = fn(g, verb, ids) {
 }
 
 # The reply to `help`.
-let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, time, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop."
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, time, where <thing>, undo, redo, save, load, and other verbs like open, light or put. Type quit to stop."
 
 let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
 
@@ -249,6 +250,7 @@ let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], 
 let step = fn(g, line) {
   let words = _words(line)
   if words == ["undo"] { return _undo(g) }
+  if words == ["redo"] { return _redo(g) }
   if g.over { return "The game is over. (Type undo to take back the last move.)" }
   if contains(FREE, words) or (len(words) > 1 and words[0] == "where") { return _command(g, words) }
   # A game with no history (a solver's copy, turn 48) keeps no undo.
@@ -256,6 +258,8 @@ let step = fn(g, line) {
     push(g.history, [trim(line), snapshot(g)])
     if len(g.history) > UNDO_DEPTH { g.history = slice(g.history, 1) }
   }
+  # A new move forgets what `redo` could bring back, as in an editor.
+  g.undone = []
   g.moves = g.moves + 1
   let reply = _command(g, words)
   if g.over or g.world.tick == nil { return reply }
@@ -631,7 +635,27 @@ let _undo = fn(g) -> match g.history {
     for k in ["room", "visited", "inventory", "items", "flags", "moves", "state", "over"] {
       g[k] = back[k]
     }
+    g.undone = [...(g.undone or []), line]
     "Undone: {line}\n{describe_room(g)}"
+  }
+}
+
+# Do again the last command `undo` took back (turn 55). The world's own state
+# (Ash's random walk) came back with the undo, so it plays out the same.
+#   let %{world} = import "game"
+#   let g = engine.new_game(world)
+#   engine.step(g, "take lamp")
+#   engine.step(g, "undo")
+#   engine.step(g, "redo")               # -> "Redone: take lamp\nTaken: an oil lamp."
+#   engine.step(g, "redo")               # -> "There's nothing to redo."
+let _redo = fn(g) -> match g.undone {
+  [] | nil -> "There's nothing to redo."
+  _ -> {
+    let line = pop(g.undone)
+    let rest = g.undone
+    let reply = step(g, line)
+    g.undone = rest
+    "Redone: {line}\n{reply}"
   }
 }
 

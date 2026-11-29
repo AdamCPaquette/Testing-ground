@@ -167,7 +167,7 @@ engine.open_exit(g, %{to: "b", needs: fn(g) -> g.moves == 0})   # -> true
 
 The reply to `help`.
 
-*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, time, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop.".*
+*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, time, where <thing>, undo, redo, save, load, and other verbs like open, light or put. Type quit to stop.".*
 
 #### `engine.FREE`
 

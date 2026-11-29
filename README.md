@@ -209,6 +209,9 @@ let tick = fn(g) -> match g.moves {
   clock and the cat. Every counted move records a snapshot, up to
   `UNDO_DEPTH` (50). Undo works after the game has ended too, and `play()`
   offers it at the end.
+- **`redo`** does again what `undo` took back, word for word, because the
+  cat's random walk came back with the undo. A new move forgets what could
+  be redone, as in an editor.
 
 **A second game.** *The Keeper's Light* (`examples/adventure/lighthouse.kn`)
 runs on the same engine, with no changes to the engine except one feature:

@@ -484,3 +484,43 @@ test("the cellar needs the lit lamp in your hand, not just lit (turn 51)", fn() 
   # Unlit, it's the old refusal.
   assert(contains_text(engine.step(engine.new_game(world), "d"), "Not without a light"))
 })
+
+test("redo does again what undo took back, until a new move (turn 55)", fn() {
+  let g = engine.new_game(world)
+  assert_eq(engine.step(g, "redo"), "There's nothing to redo.")
+  let first = map(["take lamp", "e", "take matches"], fn(c) -> engine.step(g, c))
+  engine.step(g, "undo")
+  engine.step(g, "undo")
+  assert_eq([g.room, g.inventory, g.moves], ["studio", ["lamp"], 1])
+  assert(starts_with(engine.step(g, "redo"), "Redone: e\nThe Glaze Room"))
+  # Word for word what it said the first time, Ash and all.
+  assert_eq(engine.step(g, "redo"), "Redone: take matches\n{first[2]}")
+  assert_eq([g.room, g.inventory, g.moves], ["glaze_room", ["lamp", "matches"], 3])
+  assert_eq(engine.step(g, "redo"), "There's nothing to redo.")
+  # Redone moves can be undone again.
+  assert(starts_with(engine.step(g, "undo"), "Undone: take matches"))
+  # A new move forgets the redo.
+  engine.step(g, "w")
+  assert_eq(engine.step(g, "redo"), "There's nothing to redo.")
+})
+
+test("redo replays Ash and the ending the same way", fn() {
+  # The cat's random walk is world state: undo brings it back, so redoing
+  # moves sends her the same way again.
+  let g = engine.new_game(world)
+  for _i in range(8) { engine.step(g, "wait") }
+  let cat = g.state.cat
+  for _i in range(4) { engine.step(g, "undo") }
+  for _i in range(4) { engine.step(g, "redo") }
+  assert_eq([g.state.cat, g.moves], [cat, 8])
+  # Undoing the ending and redoing it ends the game again.
+  let h = engine.new_game(world)
+  for c in ["take lamp", "e", "take matches", "light lamp", "w", "d", "take clay", "u",
+            "use clay on wheel", "examine wheel", "take key", "n", "open shed", "n",
+            "put pot in kiln", "light kiln"] { engine.step(h, c) }
+  assert(h.over)
+  engine.step(h, "undo")
+  assert(not h.over)
+  assert(contains_text(engine.step(h, "redo"), "THE END"))
+  assert(h.over)
+})
