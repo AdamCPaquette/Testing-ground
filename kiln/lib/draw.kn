@@ -738,24 +738,41 @@ let _svg_body = fn(s) {
 }
 
 # Several sheets as one animated SVG: each is shown in turn for `ms`
-# milliseconds, looping. The frames are drawn as svg would draw them, in
-# groups that a CSS animation shows one at a time, so it plays in a browser
-# and in a Markdown image. The image is as big as the biggest frame. A
-# viewer who asks for reduced motion sees the last frame, still.
+# milliseconds, looping. A frame can also be a `[sheet, ms]` pair, to hold
+# it for its own time (a replay can linger on its ending). The frames are
+# drawn as svg would draw them, in groups that a CSS animation shows one at
+# a time, so it plays in a browser and in a Markdown image. The image is as
+# big as the biggest frame. A viewer who asks for reduced motion sees the
+# last frame, still.
 #   let frames = [draw.sheet_of("a"), draw.sheet_of("b")]
 #   contains_text(draw.animate(frames, 500), "@keyframes")   # -> true
+#   contains_text(draw.animate([frames[0], [frames[1], 1500]], 500), "kf1")   # -> true
 #   draw.animate([], 500)                                     # -> error: at least one frame
-let animate = fn(sheets, ms) {
-  let n = len(sheets)
+let animate = fn(frames, ms) {
+  let n = len(frames)
   if n == 0 { error("draw.animate: needs at least one frame") }
-  if ms <= 0 { error("draw.animate: ms must be positive, got {ms}") }
-  let total = n * ms
+  let pairs = map(frames, fn(f) -> if type(f) == "list" { f } else { [f, ms] })
+  let sheets = map(pairs, fn(p) -> p[0])
+  let times = map(pairs, fn(p) -> p[1])
+  for t in times {
+    if type(t) != "number" or t <= 0 { error("draw.animate: ms must be positive, got {repr(t)}") }
+  }
+  let total = sum(times)
   let tagged = any(sheets, fn(s) -> len(s.tags or %{}) > 0)
-  # Each frame is visible for the first 1/n of the cycle, starting at its
-  # own delay; hidden the rest of the time.
+  let pct = fn(t) -> round(10000 * t / total) / 100
+  # Each frame is visible from its own start (its delay) for its own time,
+  # and hidden the rest of the cycle. With equal times one keyframes rule
+  # serves every frame; otherwise each frame gets its own.
+  let starts = map(range(n), fn(i) -> sum(slice(times, 0, i)))
+  let same = all(times, fn(t) -> t == times[0])
   let css = ".f\{visibility:hidden;animation:kf {total}ms step-end infinite\}" +
-    "@keyframes kf\{0%\{visibility:visible\}{round(10000 / n) / 100}%\{visibility:hidden\}\}" +
-    join(map(range(1, n), fn(i) -> ".f{i}\{animation-delay:{i * ms}ms\}"), "") +
+    (if same {
+      "@keyframes kf\{0%\{visibility:visible\}{pct(times[0])}%\{visibility:hidden\}\}" +
+        join(map(range(1, n), fn(i) -> ".f{i}\{animation-delay:{starts[i]}ms\}"), "")
+    } else {
+      join(map(range(n), fn(i) -> "@keyframes kf{i}\{0%\{visibility:visible\}{pct(times[i])}%\{visibility:hidden\}\}" +
+        ".f{i}\{animation-name:kf{i};animation-delay:{starts[i]}ms\}"), "")
+    }) +
     "@media (prefers-reduced-motion:reduce)\{.f\{animation:none\}.f{n - 1}\{visibility:visible\}\}"
   let groups = map(enumerate(sheets), fn([i, s]) -> "<g class=\"f f{i}\">\n{join(_svg_body(s), "\n")}\n</g>")
   join([

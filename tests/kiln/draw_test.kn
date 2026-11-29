@@ -371,3 +371,17 @@ test("animate: rejects no frames and a non-positive time", fn() {
   assert(contains_text(try(draw.animate, [], 100).err, "at least one frame"))
   assert(contains_text(try(draw.animate, [draw.sheet(1, 1)], 0).err, "must be positive"))
 })
+
+# Turn 44: per-frame times.
+test("animate: [sheet, ms] pairs hold a frame for its own time", fn() {
+  let [a, b, c] = [draw.sheet_of("a"), draw.sheet_of("b"), draw.sheet_of("c")]
+  let svg = draw.animate([a, [b, 300], c], 100)
+  assert(contains_text(svg, "animation:kf 500ms step-end infinite"), svg)
+  assert(contains_text(svg, "@keyframes kf0\{0%\{visibility:visible\}20%\{visibility:hidden\}\}.f0\{animation-name:kf0;animation-delay:0ms\}"), svg)
+  assert(contains_text(svg, "@keyframes kf1\{0%\{visibility:visible\}60%\{visibility:hidden\}\}.f1\{animation-name:kf1;animation-delay:100ms\}"), svg)
+  assert(contains_text(svg, ".f2\{animation-name:kf2;animation-delay:400ms\}"), svg)
+  # Pairs that all agree are the same as one time for all.
+  assert_eq(draw.animate([[a, 100], [b, 100]], 999), draw.animate([a, b], 100))
+  assert(contains_text(try(draw.animate, [[a, -1]], 100).err, "must be positive, got -1"))
+  assert(contains_text(try(draw.animate, [[a, "x"]], 100).err, "must be positive, got \"x\""))
+})

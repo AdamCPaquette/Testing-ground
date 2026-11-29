@@ -19,7 +19,7 @@ class TestPictures(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertEqual(status, 0, err.getvalue())
-        self.assertIn("5 pictures up to date", out.getvalue())
+        self.assertIn("6 pictures up to date", out.getvalue())
 
     def test_they_are_svg_with_strokes_and_names(self):
         with open(os.path.join(ROOT, "docs", "pictures", "the-last-firing.svg"), encoding="utf-8") as f:

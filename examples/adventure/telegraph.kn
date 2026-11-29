@@ -133,4 +133,8 @@ let tick = fn(g) {
   }
 }
 
-let world = %{title, intro, start: "counter", rooms, items, rules, tick}
+# Juno on the map (turn 44): a `j` on the loft until she's away with the
+# message.
+let marks = fn(g) -> if flag(g, "capsule_tied") and g.over { [] } else { [["loft", "j"]] }
+
+let world = %{title, intro, start: "counter", rooms, items, rules, tick, marks}

@@ -397,8 +397,12 @@ let map_sheet = fn(g, known) {
   for id in known {
     for [dir, exit] in entries(world.rooms[id].exits) {
       let to = _target(exit)
-      let stairs = dir == "up" or dir == "down"
-      let locked = type(exit) == "map" and not flag(g, exit.needs)
+      # Up and down are stairs, and so is an exit laid out like them (a ladder).
+      let like = if type(exit) == "map" { exit.like or dir } else { dir }
+      let stairs = like == "up" or like == "down"
+      # Only an exit that needs a flag can be locked (turn 44: a map exit
+      # with just a layout hint was drawn as locked for ever).
+      let locked = type(exit) == "map" and exit.needs != nil and not flag(g, exit.needs)
       let [ax, ay] = at(id)
       let [bx, by] = at(to)
       if (ay == by or ax == bx) and blocked_between(id, to) {
@@ -518,6 +522,27 @@ let map_sheet = fn(g, known) {
 
 # The map as text: `map_sheet`, shown.
 let draw_map = fn(g, known) -> _draw.show(map_sheet(g, known))
+
+# A playthrough as map frames (turn 44), for `draw.animate`: a new game of
+# `world` runs `commands`, and there's a frame for the start and for each
+# command that changed the map (the player moved, a lock opened, a mark
+# moved). Every room is drawn in every frame, so the layout holds still.
+# -> [%{sheet, command, reply}], with command and reply nil for the start.
+#   let telegraph = import "telegraph"
+#   let frames = engine.replay(telegraph.world, ["take telegram", "n", "look", "s"])
+#   map(frames, fn(f) -> f.command)          # -> [nil, "n", "s"]
+let replay = fn(world, commands) {
+  let g = new_game(world)
+  let all_rooms = keys(world.rooms)
+  let frames = [%{sheet: map_sheet(g, all_rooms), command: nil, reply: nil}]
+  for c in commands {
+    let reply = step(g, c)
+    let sheet = map_sheet(g, all_rooms)
+    let last = frames[-1].sheet
+    if sheet.cells != last.cells or sheet.tags != last.tags { push(frames, %{sheet, command: c, reply}) }
+  }
+  frames
+}
 
 # The cell halfway along a path of corner points.
 let _midpoint = fn(points) {

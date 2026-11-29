@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 29 | 29 |
+| `engine` | 30 | 30 |
 
 ## `engine`
 
@@ -207,6 +207,19 @@ let tags = values(engine.map_sheet(engine.new_game(world), ["studio"]).tags)
 #### `engine.draw_map(g, known)`
 
 The map as text: `map_sheet`, shown.
+
+#### `engine.replay(world, commands)`
+
+A playthrough as map frames (turn 44), for `draw.animate`: a new game of
+`world` runs `commands`, and there's a frame for the start and for each
+command that changed the map (the player moved, a lock opened, a mark
+moved). Every room is drawn in every frame, so the layout holds still.
+-> [%{sheet, command, reply}], with command and reply nil for the start.
+```kiln
+let telegraph = import "telegraph"
+let frames = engine.replay(telegraph.world, ["take telegram", "n", "look", "s"])
+map(frames, fn(f) -> f.command)          # -> [nil, "n", "s"]
+```
 
 #### `engine.map_of(g)`
 

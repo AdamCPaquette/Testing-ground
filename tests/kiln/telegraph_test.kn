@@ -100,3 +100,21 @@ test("the ladder is laid out like stairs, and the chute goes around", fn() {
     assert(contains_text(m, name), name)
   }
 })
+
+# Turn 44: the map in a replay. A layout hint alone isn't a lock, the hatch's
+# × goes once it's prised open, and Juno's `j` leaves with her.
+test("replay: the hatch unlocks on the map and Juno flies off it", fn() {
+  let frames = engine.replay(world, WIN)
+  let locks = fn(f) -> len(filter(values(f.sheet.tags), fn(t) -> t == "lock"))
+  let notes = fn(f) -> len(filter(values(f.sheet.tags), fn(t) -> t == "note"))
+  assert_eq(locks(frames[0]), 1)
+  assert_eq(locks(frames[-1]), 0)
+  let opened = find(frames, fn(f) -> f.command == "open hatch with crowbar")
+  assert(opened != nil)
+  assert_eq(locks(opened), 0)
+  assert_eq(notes(frames[0]), 1)
+  assert(contains_text(engine.draw_map(engine.new_game(world), keys(world.rooms)), "j"))
+  assert_eq(notes(frames[-1]), 0)
+  assert_eq(frames[-1].command, "release pigeon")
+  assert(contains_text(frames[-1].reply, "THE END (the message got through"))
+})

@@ -238,9 +238,18 @@ office:
     `climb ladder`, `ride chute`, `go chute`, `enter ...`.
   - **An exit can say how to lay it out**: `%{to: "loft", like: "up"}`
     puts the loft above the sorting room, though you climb a ladder to
-    reach it. The chute, with no hint, is drawn as a path around the boxes:
+    reach it, and draws the ladder dashed like stairs. The chute, with no
+    hint, is drawn as a path around the boxes. Juno is the `j` on the loft:
 
 ![The map of The Snowbound Wire](docs/pictures/the-snowbound-wire.svg)
+
+**Replays.** `engine.replay(world, commands)` plays a new game and returns
+its map frames, `[%{sheet, command, reply}]`: one for the start and one for
+each command that changed the map, with every room drawn so the layout
+holds still. `docs/pictures.kn` captions each frame with its command and
+animates it. Here is the pigeon getting through:
+
+![The Snowbound Wire's winning playthrough, replayed on its map](docs/pictures/the-snowbound-wire-replay.svg)
 
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some
@@ -536,7 +545,8 @@ Standard modules (written in Kiln):
     see-through and tags kept, so tagged pictures compose.
     `animate(sheets, ms)` is one SVG that shows the sheets in turn, `ms`
     milliseconds each, looping (a CSS animation, so it plays as a Markdown
-    image; with reduced motion it shows the last frame).
+    image; with reduced motion it shows the last frame). A frame can be a
+    `[sheet, ms]` pair to hold it for its own time.
     `docs/pictures.kn` draws the pictures in `docs/pictures/` (a test keeps
     them current), including a replay of The Last Firing's best ending:
 

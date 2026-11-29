@@ -35,23 +35,29 @@ let mid_game = fn() {
 
 let whole = fn(world) -> fn() -> engine.map_sheet(engine.new_game(world), keys(world.rooms))
 
-# The best ending of The Last Firing, replayed (turn 42): one frame per
-# command that changes the map, with every room drawn so the layout holds
-# still. The `here` tint walks round, the shed's × goes when it's unlocked,
-# and Ash wanders. `draw.animate` shows each frame for 0.7 s.
+# Replays (turns 42 and 44): a winning playthrough as `engine.replay` map
+# frames, every room drawn so the layout holds still. The `here` tint walks
+# round, × marks go as locks open, and marks move (Ash wanders; Juno waits
+# in the loft until she's sent). Each frame gets a caption line with the
+# command that changed it, and `draw.animate` shows each for 0.7 s, holding
+# the last one for 3 s.
 let FIRING_WIN = ["take lamp", "e", "take matches", "light lamp", "w", "d", "take clay", "u",
                   "use clay on wheel", "e", "dip pot in glaze", "w", "examine wheel", "take key",
                   "n", "open shed", "n", "put pot in kiln", "light kiln"]
-let replay = fn(world, commands) {
-  let g = engine.new_game(world)
-  let frame = fn() -> engine.map_sheet(g, keys(world.rooms))
-  let frames = [frame()]
-  for c in commands {
-    engine.step(g, c)
-    let f = frame()
-    if f.cells != frames[-1].cells or f.tags != frames[-1].tags { push(frames, f) }
-  }
-  frames
+let TELEGRAPH_WIN = ["take telegram", "n", "take capsule", "put telegram in capsule", "s", "d", "take corn",
+                     "e", "take crowbar", "w", "u", "n", "open hatch with crowbar",
+                     "climb ladder", "feed pigeon", "tie capsule to pigeon", "release pigeon"]
+let replay = fn(world, commands) -> fn() {
+  let frames = engine.replay(world, commands)
+  let cols = max(map(frames, fn(f) -> f.sheet.cols))
+  let rows = max(map(frames, fn(f) -> f.sheet.rows))
+  map(enumerate(frames), fn([i, f]) {
+    let s = draw.paste(draw.sheet(cols, rows + 2), f.sheet, 0, 0)
+    let last = i == len(frames) - 1
+    let caption = if f.command == nil { world.title } else { "> {f.command}" }
+    draw.write(s, 0, rows + 1, caption + if last { "   THE END" } else { "" })
+    if last { [s, 3000] } else { s }
+  })
 }
 
 let PICTURES = [
@@ -59,7 +65,8 @@ let PICTURES = [
   ["the-keepers-light.svg", whole(lighthouse.world)],
   ["the-snowbound-wire.svg", whole(telegraph.world)],
   ["pipeline.svg", pipeline],
-  ["the-last-firing-replay.svg", fn() -> replay(firing.world, FIRING_WIN)],
+  ["the-last-firing-replay.svg", replay(firing.world, FIRING_WIN)],
+  ["the-snowbound-wire-replay.svg", replay(telegraph.world, TELEGRAPH_WIN)],
 ]
 
 let here = "docs/pictures/"
