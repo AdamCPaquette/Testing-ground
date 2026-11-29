@@ -397,6 +397,18 @@ Standard modules (written in Kiln):
   - Text sheets are for diagrams with readable labels: `sheet(cols, rows)`,
     `put`, `get`, `write`, `hline`, `vline`, `box(s, x, y, w, h, style)` and
     `show`. The box styles are `light`, `heavy`, `double` and `dashed`.
+  - Junctions: every line character is four arms (up, right, down and
+    left), each light, heavy or double. `joint(old, new)` merges two
+    characters arm by arm, so `joint("│", "─")` is `"┼"` and `joint("║", "╶")`
+    is `"╟"`. `link(s, x0, y0, x1, y1, weight)` draws a line that merges into
+    whatever it crosses or ends on, making tees and corners in any drawing
+    order. `table(rows, %{header, style})` builds boxed tables from links.
+    Adventure maps use the same merging, so exits join their rooms with tees.
+
+```kiln
+let draw = import "draw"
+print(draw.table([["lang", "year"], ["Kiln", 2026], ["Lisp", 1958]], %{header: true}))
+```
 
 See `examples/modules/` for a two-file program.
 

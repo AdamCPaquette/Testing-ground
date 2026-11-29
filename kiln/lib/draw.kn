@@ -227,7 +227,7 @@ let scatter = fn(points, cols, rows) {
 
 let sheet = fn(cols, rows) {
   if cols < 1 or rows < 1 { error("draw.sheet: size must be at least 1x1, got {cols}x{rows}") }
-  %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " "))}
+  %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " ")), joins: %{}}
 }
 
 let put = fn(s, x, y, ch) {
@@ -273,6 +273,138 @@ let box = fn(s, x, y, w, h, style) {
   put(s, x + w - 1, y, tr)
   put(s, x, y + h - 1, bl)
   put(s, x + w - 1, y + h - 1, br)
+}
+
+# -- junctions (turn 27) ----------------------------------------------------------
+#
+# Every box-drawing character is a set of arms: up, right, down and left, each
+# 0 (none), 1 (light), 2 (heavy) or 3 (double). `joint` merges two characters
+# arm by arm, so a line drawn across a box edge makes a tee instead of a gap:
+#
+#   draw.joint("│", "─")  # => "┼"
+#   draw.joint("║", "╶")  # => "╟"   (a light stub meeting a double edge)
+#
+# `link` draws a line that merges into whatever it crosses or ends on, and
+# `table` builds boxed tables out of links.
+
+let _JOINTS = [
+  "─0101 ━0202 │1010 ┃2020 ┌0110 ┍0210 ┎0120 ┏0220 ┐0011 ┑0012 ┒0021 ┓0022",
+  "└1100 ┕1200 ┖2100 ┗2200 ┘1001 ┙1002 ┚2001 ┛2002 ├1110 ┝1210 ┞2110 ┟1120",
+  "┠2120 ┡2210 ┢1220 ┣2220 ┤1011 ┥1012 ┦2011 ┧1021 ┨2021 ┩2012 ┪1022 ┫2022",
+  "┬0111 ┭0112 ┮0211 ┯0212 ┰0121 ┱0122 ┲0221 ┳0222 ┴1101 ┵1102 ┶1201 ┷1202",
+  "┸2101 ┹2102 ┺2201 ┻2202 ┼1111 ┽1112 ┾1211 ┿1212 ╀2111 ╁1121 ╂2121 ╃2112",
+  "╄2211 ╅1122 ╆1221 ╇2212 ╈1222 ╉2122 ╊2221 ╋2222 ═0303 ║3030 ╒0310 ╓0130",
+  "╔0330 ╕0013 ╖0031 ╗0033 ╘1300 ╙3100 ╚3300 ╛1003 ╜3001 ╝3003 ╞1310 ╟3130",
+  "╠3330 ╡1013 ╢3031 ╣3033 ╤0313 ╥0131 ╦0333 ╧1303 ╨3101 ╩3303 ╪1313 ╫3131",
+  "╬3333 ╴0001 ╵1000 ╶0100 ╷0010 ╸0002 ╹2000 ╺0200 ╻0020 ╼0201 ╽1020 ╾0102",
+  "╿2010",
+]
+let _arms_of = %{}
+let _glyph_of = %{}
+for entry in flat_map(_JOINTS, split) {
+  let [glyph, ...digits] = chars(entry)
+  _arms_of[glyph] = map(digits, num)
+  _glyph_of[join(digits, "")] = glyph
+}
+let _WEIGHTS = %{light: 1, heavy: 2, double: 3}
+
+# The [up, right, down, left] weights of a box-drawing character, or nil.
+let arms = fn(ch) -> _arms_of[ch]
+
+# The character with these arms, or nil (Unicode has no heavy/double mixes).
+let glyph = fn(a) -> _glyph_of[join(map(a, str), "")]
+
+let _NONE = [0, 0, 0, 0]
+
+# Arms `b` laid over arms `a` (b's weight wins where both have an arm), as a
+# character. Unicode lacks some mixes (heavy with double, double half-lines),
+# so those fall back to b's weight throughout, then to light.
+let _merged_arms = fn(a, b) -> map(range(4), fn(i) -> if b[i] > 0 { b[i] } else { a[i] })
+
+let _merge = fn(a, b) {
+  let m = _merged_arms(a, b)
+  let w = max(b)
+  glyph(m) or glyph(map(m, fn(x) -> if x > 0 { w } else { 0 })) or glyph(map(m, fn(x) -> min([x, 1]))) or " "
+}
+
+# `new` drawn over `old`, arm by arm. If `new` isn't a line character it just
+# replaces `old`, as with `put`; a blank or a letter under a line is replaced.
+let joint = fn(old, new) -> match arms(new) {
+  nil -> new
+  b -> _merge(arms(old) or _NONE, b)
+}
+
+# Merge a line character, or a list of [up, right, down, left] arms, into a
+# cell. The sheet remembers the exact arms it merged, because the glyph drawn
+# can be an approximation (a lone double half-line is drawn light), so later
+# lines merge with what was meant, whatever order they're drawn in.
+let join_at = fn(s, x, y, ch) {
+  let b = if type(ch) == "list" { ch } else { arms(ch) }
+  if b == nil { return put(s, x, y, ch) }
+  let key = "{x},{y}"
+  let here = get(s, x, y)
+  let a = match s.joins[key] {
+    [meant, drawn] if drawn == here -> meant
+    _ -> arms(here) or _NONE
+  }
+  let g = _merge(a, b)
+  s.joins[key] = [_merged_arms(a, b), g]
+  put(s, x, y, g)
+}
+
+let _weight = fn(style) -> _WEIGHTS[style] or error("draw.link: unknown weight {repr(style)}; try light, heavy or double")
+
+# A straight line from (x0, y0) to (x1, y1), which must share a row or a
+# column, merged into what it crosses. Its ends only reach inward, so a link
+# that stops on a box edge makes a tee, and two links that meet make a corner.
+let link = fn(s, x0, y0, x1, y1, style) {
+  let w = _weight(style)
+  if y0 == y1 {
+    let [a, b] = [min([x0, x1]), max([x0, x1])]
+    for x in range(a, b + 1) {
+      join_at(s, x, y0, [0, if x < b { w } else { 0 }, 0, if x > a { w } else { 0 }])
+    }
+  } else if x0 == x1 {
+    let [a, b] = [min([y0, y1]), max([y0, y1])]
+    for y in range(a, b + 1) {
+      join_at(s, x0, y, [if y > a { w } else { 0 }, 0, if y < b { w } else { 0 }, 0])
+    }
+  } else {
+    error("draw.link: ({x0}, {y0}) to ({x1}, {y1}) is neither horizontal nor vertical")
+  }
+  s
+}
+
+let _cell = fn(v) -> if type(v) == "string" { v } else { _num(v) }
+
+# Rows of values as a boxed table. Numbers are right-aligned. Options:
+#   header: true   rule off the first row (with a double rule if style is light)
+#   style:         light (default), heavy or double
+let table = fn(rows, opts) {
+  if len(rows) == 0 { error("draw.table: no rows") }
+  let style = opts.style or "light"
+  let n = max(map(rows, len))
+  let text = map(rows, fn(r) -> map(range(n), fn(i) -> if i < len(r) { _cell(r[i]) } else { "" }))
+  let header = opts.header == true and len(rows) > 1
+  let body = if header { slice(rows, 1) } else { rows }
+  let right = map(range(n), fn(i) -> all(body, fn(r) -> i >= len(r) or type(r[i]) == "number"))
+  let widths = map(range(n), fn(i) -> max(map(text, fn(r) -> len(r[i]))) + 2)
+  let xs = [0]                                  # the x of each column's left edge
+  for w in widths { push(xs, xs[-1] + w + 1) }
+  let height = len(rows) + 2 + if header { 1 } else { 0 }
+  let s = sheet(xs[-1] + 1, height)
+  let row_y = fn(i) -> 1 + i + if header and i > 0 { 1 } else { 0 }
+  for [i, r] in enumerate(text) {
+    for [j, t] in enumerate(r) {
+      let pad = widths[j] - 2 - len(t)
+      write(s, xs[j] + 1 + 1 + if right[j] and not (header and i == 0) { pad } else { 0 }, row_y(i), t)
+    }
+  }
+  for x in xs { link(s, x, 0, x, height - 1, style) }
+  link(s, 0, 0, xs[-1], 0, style)
+  link(s, 0, height - 1, xs[-1], height - 1, style)
+  if header { link(s, 0, 2, xs[-1], 2, if style == "light" { "double" } else { style }) }
+  show(s)
 }
 
 let _rstrip = fn(chs) {

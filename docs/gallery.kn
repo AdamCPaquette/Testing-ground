@@ -93,13 +93,38 @@ for r in range(len(pictures[0])) {
 # %% Mapping an adventure
 # The text-adventure engine in `examples/adventure/` lays rooms out on a grid
 # by following their compass exits, then draws them on a text `sheet` with
-# boxes and lines. This is the whole of *The Last Firing*. Dashed lines are
+# boxes and lines, and exits join their rooms with tees (`draw.join_at`).
+# This is the whole of *The Last Firing*. Dashed lines are
 # stairs, × marks an exit that is still locked, and the `c` on
 # the Glaze Room is Ash, the cat who wanders the game. In the game, the `map`
 # command draws only the rooms you've visited, with `?` for the ones beyond.
 let engine = import "../examples/adventure/engine"
 let %{world} = import "../examples/adventure/game"
 print(engine.world_map(world))
+
+# %% Tables and junctions
+# Every box-drawing character is four arms (up, right, down, left), each
+# light, heavy or double. `draw.joint` merges two characters arm by arm, and
+# `draw.link` draws lines that merge into whatever they cross, so `table` is
+# just text plus links. Here is a table of joints, made with a table: each
+# cell is the row's line drawn over the column's.
+let across = ["─", "━", "═", "╶", "┬"]
+let down = ["│", "┃", "║", "╵", "┤"]
+let rows = [["over", ...down]]
+for h in across { push(rows, [h, ...map(down, fn(v) -> draw.joint(v, h))]) }
+print(draw.table(rows, %{header: true}))
+# The same links make diagrams. Kiln's pipeline, with the checker off to one side:
+let s = draw.sheet(52, 7)
+let label = fn(x, y, w, text) -> draw.write(s, x + (w - len(text)) // 2, y + 1, text)
+for [x, text] in [[0, "source"], [13, "tokens"], [26, "AST"], [39, "closures"]] {
+  draw.box(s, x, 0, 12, 3, if text == "closures" { "double" } else { "light" })
+  label(x, 0, 12, text)
+}
+for x in [11, 24, 37] { draw.link(s, x, 1, x + 2, 1, "light") }
+draw.box(s, 24, 4, 16, 3, "heavy")
+label(24, 4, 16, "kiln check")
+draw.link(s, 31, 2, 31, 4, "heavy")
+print(draw.show(s))
 
 # %% A random walk
 # A thousand steps with a seeded generator, as a sparkline of every 20th

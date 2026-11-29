@@ -59,7 +59,7 @@ class TestAdventure(unittest.TestCase):
         # Turn 24: play() wraps replies, but lines that fit are kept verbatim.
         status, out, _ = play("map\n")
         self.assertEqual(status, 0)
-        self.assertIn("║   The Studio   ║─────╎       ?        ╎", out)
+        self.assertIn("║   The Studio   ╟─────╎       ?        ╎", out)
         self.assertIn("\n         ×\n", out)
     def test_save_file_survives_between_runs(self):
         # Turn 25: `save` writes the file named on the command line; a later run can `load` it.

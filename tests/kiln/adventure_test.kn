@@ -139,11 +139,11 @@ test("the map shows where you've been, and ? beyond", fn() {
   let [g, replies] = script(["map", "e", "m"])
   let first = lines(replies[0])
   assert_eq(len(first), 15)                       # three rooms stacked: 3 boxes + 2 gaps of 3 rows
-  assert(contains_text(replies[0], "║   The Studio   ║"))
+  assert(contains_text(replies[0], "║   The Studio   ╟"))   # the east exit joins with a tee
   assert(not contains_text(replies[0], "Yard"))
   assert_eq(count(chars(replies[0]), fn(c) -> c == "?"), 3)
-  assert(contains_text(replies[2], "║ The Glaze Room ║"), replies[2])   # you are here
-  assert(contains_text(replies[2], "│   The Studio   │"))
+  assert(contains_text(replies[2], "╢ The Glaze Room ║"), replies[2])   # you are here
+  assert(contains_text(replies[2], "│   The Studio   ├"))
   assert_eq(g.visited, ["studio", "glaze_room"])
 })
 
