@@ -40,3 +40,11 @@ class While: cond: object; body: object
 class FnLit: params: list; body: object; name: str = "<anon>"
 @dataclass
 class Return: value: object
+@dataclass
+class For: var: str; iterable: object; body: object; line: int = 0
+@dataclass
+class Break: value: object; line: int = 0
+@dataclass
+class Continue: line: int = 0
+@dataclass
+class Pipe: value: object; target: object; line: int = 0

@@ -16,8 +16,9 @@ class Token:
         return f"{self.kind}({self.value!r})@{self.line}"
 
 
-KEYWORDS = {"let", "fn", "if", "else", "while", "return", "true", "false", "nil", "and", "or", "not"}
-TWO_CHAR = {"==", "!=", "<=", ">=", "->"}
+KEYWORDS = {"let", "fn", "if", "else", "while", "return", "true", "false", "nil", "and", "or", "not",
+            "for", "in", "break", "continue"}
+TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>"}
 ONE_CHAR = set("+-*/%<>=(){}[],;:.")
 
 

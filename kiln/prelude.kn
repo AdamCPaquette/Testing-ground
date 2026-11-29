@@ -1,0 +1,96 @@
+# The Kiln prelude: library functions written in Kiln itself.
+# Loaded into every interpreter before user code runs. Collection-first
+# argument order makes each of these pipe-friendly:  xs |> map(f) |> sum
+
+let map = fn(xs, f) {
+  let out = []
+  for x in xs { push(out, f(x)) }
+  out
+}
+
+let filter = fn(xs, keep) {
+  let out = []
+  for x in xs { if keep(x) { push(out, x) } }
+  out
+}
+
+let reduce = fn(xs, f, acc) {
+  for x in xs { acc = f(acc, x) }
+  acc
+}
+
+let each = fn(xs, f) {
+  for x in xs { f(x) }
+  xs
+}
+
+let sum = fn(xs) -> reduce(xs, fn(a, b) -> a + b, 0)
+
+let count = fn(xs, pred) -> reduce(xs, fn(n, x) -> if pred(x) { n + 1 } else { n }, 0)
+
+let find = fn(xs, pred) {
+  for x in xs { if pred(x) { break x } }
+}
+
+let any = fn(xs, pred) {
+  for x in xs { if pred(x) { return true } }
+  false
+}
+
+let all = fn(xs, pred) {
+  for x in xs { if not pred(x) { return false } }
+  true
+}
+
+let contains = fn(xs, target) -> any(xs, fn(x) -> x == target)
+
+let reverse = fn(xs) {
+  let out = []
+  let i = len(xs) - 1
+  while i >= 0 { push(out, xs[i]); i = i - 1 }
+  out
+}
+
+let take = fn(xs, n) {
+  let out = []
+  for x in xs {
+    if len(out) >= n { break }
+    push(out, x)
+  }
+  out
+}
+
+let drop = fn(xs, n) {
+  let out = []
+  let i = 0
+  for x in xs {
+    if i >= n { push(out, x) }
+    i = i + 1
+  }
+  out
+}
+
+let enumerate = fn(xs) {
+  let out = []
+  let i = 0
+  for x in xs { push(out, [i, x]); i = i + 1 }
+  out
+}
+
+let zip = fn(a, b) {
+  let out = []
+  let i = 0
+  while i < len(a) and i < len(b) { push(out, [a[i], b[i]]); i = i + 1 }
+  out
+}
+
+let join = fn(xs, sep) {
+  let out = ""
+  let first = true
+  for x in xs {
+    if not first { out = out + sep }
+    out = out + str(x)
+    first = false
+  }
+  out
+}

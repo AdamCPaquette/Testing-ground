@@ -1,6 +1,19 @@
 """Tree-walking evaluator for Kiln."""
+import os
 from . import ast as A
 from .parser import parse
+
+_PRELUDE_PATH = os.path.join(os.path.dirname(__file__), "prelude.kn")
+_prelude_ast = None
+
+
+def _prelude():
+    """Parse prelude.kn once per process and reuse the AST."""
+    global _prelude_ast
+    if _prelude_ast is None:
+        with open(_PRELUDE_PATH) as f:
+            _prelude_ast = parse(f.read())
+    return _prelude_ast
 
 
 class KilnRuntimeError(Exception):
@@ -10,6 +23,21 @@ class KilnRuntimeError(Exception):
 class _ReturnSignal(Exception):
     def __init__(self, value):
         self.value = value
+
+
+class _BreakSignal(Exception):
+    def __init__(self, value, line):
+        self.value, self.line = value, line
+
+
+class _ContinueSignal(Exception):
+    def __init__(self, line):
+        self.line = line
+
+
+def _stray(sig):
+    word = "break" if isinstance(sig, _BreakSignal) else "continue"
+    return KilnRuntimeError(f"line {sig.line}: '{word}' outside of a loop")
 
 
 class Env:
@@ -59,6 +87,8 @@ class Function:
             return self.interp.eval(self.node.body, env)
         except _ReturnSignal as r:
             return r.value
+        except (_BreakSignal, _ContinueSignal) as sig:
+            raise _stray(sig) from None
 
     def __repr__(self):
         return f"<fn {self.name}>"
@@ -94,6 +124,16 @@ def repr_(v):
     return '"' + v.replace('"', '\\"') + '"' if isinstance(v, str) else show(v)
 
 
+def type_name(x):
+    if x is None: return "nil"
+    if isinstance(x, bool): return "bool"
+    if isinstance(x, (int, float)): return "number"
+    if isinstance(x, str): return "string"
+    if isinstance(x, list): return "list"
+    if isinstance(x, (Function, Builtin)): return "fn"
+    return "unknown"
+
+
 def truthy(v):
     return not (v is None or v is False)
 
@@ -101,8 +141,12 @@ def truthy(v):
 class Interpreter:
     def __init__(self, out=None):
         self.output = [] if out is None else out
-        self.globals = Env()
+        # Builtins and the Kiln-written prelude live in an outer scope, so a
+        # user's top-level `let map = ...` shadows rather than clobbers them.
+        self.builtins = Env()
         self._install_builtins()
+        self.eval_Block(_prelude(), self.builtins, new_scope=False)
+        self.globals = Env(self.builtins)
 
     def _install_builtins(self):
         def print_(*args):
@@ -113,7 +157,7 @@ class Interpreter:
         def len_(x):
             if isinstance(x, (str, list)):
                 return len(x)
-            raise KilnRuntimeError(f"len() of {type_(x)}")
+            raise KilnRuntimeError(f"len() of {type_name(x)}")
 
         def push(lst, x):
             lst.append(x)
@@ -122,24 +166,20 @@ class Interpreter:
         def range_(a, b=None):
             return list(range(a)) if b is None else list(range(a, b))
 
-        def type_(x):
-            if x is None: return "nil"
-            if isinstance(x, bool): return "bool"
-            if isinstance(x, (int, float)): return "number"
-            if isinstance(x, str): return "string"
-            if isinstance(x, list): return "list"
-            if isinstance(x, (Function, Builtin)): return "fn"
-            return "unknown"
-
         builtins = {
             "print": print_, "len": len_, "push": push, "range": range_,
-            "type": type_, "str": show, "pop": lambda l: l.pop(),
+            "type": type_name, "str": show, "pop": lambda l: l.pop(),
         }
         for name, f in builtins.items():
-            self.globals.define(name, Builtin(name, f))
+            self.builtins.define(name, Builtin(name, f))
 
     def run(self, src):
-        return self.eval(parse(src), self.globals)
+        try:
+            return self.eval_Block(parse(src), self.globals, new_scope=False)
+        except (_BreakSignal, _ContinueSignal) as sig:
+            raise _stray(sig) from None
+        except _ReturnSignal as r:   # top-level return ends the program
+            return r.value
 
     # -- evaluation ------------------------------------------------------
     def eval(self, node, env):
@@ -234,11 +274,53 @@ class Interpreter:
             return self.eval(n.then, env)
         return self.eval(n.else_, env) if n.else_ is not None else None
 
+    # Loops evaluate to the value of their last completed iteration, or to the
+    # value given to `break` (nil for a bare `break`).
     def eval_While(self, n, env):
         result = None
         while truthy(self.eval(n.cond, env)):
-            result = self.eval(n.body, env)
+            try:
+                result = self.eval(n.body, env)
+            except _BreakSignal as b:
+                return b.value
+            except _ContinueSignal:
+                pass
         return result
+
+    def eval_For(self, n, env):
+        it = self.eval(n.iterable, env)
+        if isinstance(it, str):
+            items = list(it)
+        elif isinstance(it, list):
+            items = list(it)        # snapshot: pushing inside the loop is safe
+        else:
+            raise KilnRuntimeError(f"line {n.line}: cannot iterate over {type_name(it)} {show(it)}")
+        result = None
+        for item in items:
+            scope = Env(env)        # fresh binding per iteration, so closures capture it
+            scope.define(n.var, item)
+            try:
+                result = self.eval_Block(n.body, scope, new_scope=False)
+            except _BreakSignal as b:
+                return b.value
+            except _ContinueSignal:
+                pass
+        return result
+
+    def eval_Break(self, n, env):
+        raise _BreakSignal(None if n.value is None else self.eval(n.value, env), n.line)
+
+    def eval_Continue(self, n, env):
+        raise _ContinueSignal(n.line)
+
+    def eval_Pipe(self, n, env):
+        value = self.eval(n.value, env)          # left side runs first
+        if isinstance(n.target, A.Call):
+            callee = self.eval(n.target.callee, env)
+            args = [value] + [self.eval(a, env) for a in n.target.args]
+        else:
+            callee, args = self.eval(n.target, env), [value]
+        return self.call(callee, args, n.line)
 
     def eval_FnLit(self, n, env):
         fn = Function(n, env, self)
@@ -250,13 +332,16 @@ class Interpreter:
     def eval_Call(self, n, env):
         callee = self.eval(n.callee, env)
         args = [self.eval(a, env) for a in n.args]
-        if not callable(callee) or not isinstance(callee, (Function, Builtin)):
-            raise KilnRuntimeError(f"line {n.line}: {show(callee)} is not callable")
+        return self.call(callee, args, n.line)
+
+    def call(self, callee, args, line):
+        if not isinstance(callee, (Function, Builtin)):
+            raise KilnRuntimeError(f"line {line}: {show(callee)} is not callable")
         try:
             return callee(*args)
         except TypeError as e:
             if isinstance(callee, Builtin):
-                raise KilnRuntimeError(f"line {n.line}: {callee.name}(): {e}")
+                raise KilnRuntimeError(f"line {line}: {callee.name}(): {e}")
             raise
 
 

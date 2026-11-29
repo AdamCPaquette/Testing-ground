@@ -1,0 +1,28 @@
+# Loops, pipes and the Kiln-written prelude.
+
+# Pipelines read top to bottom: each stage receives the previous value
+# as its first argument.
+let squares_of_evens = range(1, 11)
+  |> filter(fn(x) -> x % 2 == 0)
+  |> map(fn(x) -> x * x)
+print("squares of evens:", squares_of_evens, "sum:", squares_of_evens |> sum)
+
+# `break value` makes a loop evaluate to that value.
+let first_big = for n in squares_of_evens { if n > 30 { break n } }
+print("first square over 30:", first_big)
+
+# A tiny sieve with continue.
+let primes = []
+for n in range(2, 40) {
+  if any(primes, fn(p) -> n % p == 0) { continue }
+  push(primes, n)
+}
+print("primes:", primes |> join(" "))
+
+# Strings are iterable, so the list helpers work on them too.
+let shout = fn(word) -> word |> reverse |> join("") |> fn(s) -> s + "!"
+print(shout("kiln"))
+
+for pair in enumerate(["clay", "glaze", "fire"]) {
+  print(str(pair[0] + 1) + ".", pair[1])
+}

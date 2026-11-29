@@ -2,9 +2,11 @@
 
 Grammar sketch (lowest to highest precedence):
     program    := stmt* EOF
-    stmt       := 'let' IDENT '=' expr ';'? | 'return' expr? ';'? | expr ';'?
+    stmt       := 'let' IDENT '=' expr ';'? | 'return' expr? ';'?
+                | 'break' expr? ';'? | 'continue' ';'? | expr ';'?
     expr       := assignment
-    assignment := (IDENT | postfix '[' expr ']') '=' assignment | or
+    assignment := (IDENT | postfix '[' expr ']') '=' assignment | pipe
+    pipe       := or ('|>' or)*      # x |> f(a)  ==  f(x, a);  x |> f  ==  f(x)
     or         := and ('or' and)*
     and        := equality ('and' equality)*
     equality   := compare (('=='|'!=') compare)*
@@ -14,7 +16,10 @@ Grammar sketch (lowest to highest precedence):
     unary      := ('-'|'not') unary | postfix
     postfix    := primary ( '(' args ')' | '[' expr ']' )*
     primary    := NUM | STR | true | false | nil | IDENT | '(' expr ')' | list
-                | block | if | while | fn
+                | block | if | while | for | fn
+    for        := 'for' IDENT 'in' expr block
+
+A `break` value (if any) must start on the same line as `break`.
 """
 from . import ast as A
 from .lexer import tokenize, KilnSyntaxError
@@ -61,6 +66,11 @@ class Parser:
             if isinstance(value, A.FnLit) and value.name == "<anon>":
                 value.name = name
             node = A.Let(name, value)
+        elif self.check("KW", "break"):
+            line = self.expect("KW", "break").line
+            node = A.Break(self.optional_value(line), line)
+        elif self.check("KW", "continue"):
+            node = A.Continue(self.expect("KW", "continue").line)
         elif self.match("KW", "return"):
             value = A.Nil() if self.check("OP", ";") or self.check("OP", "}") else self.expr()
             node = A.Return(value)
@@ -69,12 +79,18 @@ class Parser:
         self.match("OP", ";")
         return node
 
+    def optional_value(self, line):
+        t = self.peek()
+        if t.kind == "EOF" or t.line != line or (t.kind == "OP" and t.value in (";", "}")):
+            return None
+        return self.expr()
+
     # -- expressions -----------------------------------------------------
     def expr(self):
         return self.assignment()
 
     def assignment(self):
-        left = self.or_()
+        left = self.pipe()
         if self.check("OP", "="):
             line = self.expect("OP", "=").line
             value = self.assignment()
@@ -84,6 +100,13 @@ class Parser:
                 return A.IndexAssign(left.target, left.index, value, line)
             raise KilnSyntaxError(f"line {line}: invalid assignment target")
         return left
+
+    def pipe(self):
+        node = self.or_()
+        while self.check("OP", "|>"):
+            line = self.expect("OP", "|>").line
+            node = A.Pipe(node, self.or_(), line)
+        return node
 
     def or_(self):
         node = self.and_()
@@ -171,6 +194,11 @@ class Parser:
         if self.match("KW", "while"):
             cond = self.expr()
             return A.While(cond, self.block())
+        if self.match("KW", "for"):
+            var = self.expect("IDENT").value
+            self.expect("KW", "in")
+            iterable = self.expr()
+            return A.For(var, iterable, self.block(), t.line)
         if self.match("KW", "fn"):
             return self.fn_rest()
         raise KilnSyntaxError(f"line {t.line}: unexpected {t.value!r}")
