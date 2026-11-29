@@ -46,6 +46,16 @@ class Diagnostic(KilnError):
         self.kind = self.severity = severity     # "error" | "warning"
 
 
+def _called(decl):
+    """How a message names the function being called: `f()`, or for a
+    function literal called on the spot (turn 62), which has no name, `the
+    function on line N` (turn 63). `fn` is a keyword, so no variable has
+    that name."""
+    if decl.name == "fn":
+        return f"the function on line {int(decl.pos)}"
+    return f"{decl.name}()"
+
+
 @dataclass(eq=False)
 class Decl:
     name: str
@@ -352,7 +362,7 @@ class Checker:
             if not lo <= argc <= hi:
                 want = str(lo) if lo == hi else f"{lo} to {hi}"
                 s = "" if want == "1" else "s"
-                self.report("error", f"{decl.name}() takes {want} arg{s}, got {argc}", pos)
+                self.report("error", f"{_called(decl)} takes {want} arg{s}, got {argc}", pos)
         for decl in self.locals:
             if not decl.used:
                 what = {"for": "loop variable", "match": "match binding"}.get(decl.kind, "variable")
@@ -532,7 +542,7 @@ class Checker:
             # z)()` reads the outer z, leaving the new one unused. Random
             # programs (tests/test_check_programs.py) found this: such a z
             # used to count as read. The arguments are checked too.
-            decl = Decl("fn", "let", n.line, arity=(len(n.callee.params),) * 2, used=True, fn=self.last_fn)
+            decl = Decl("fn", "let", n.callee.line or n.line, arity=(len(n.callee.params),) * 2, used=True, fn=self.last_fn)
             self.visit_all(n.args, scope)
             self.calls.append((decl, len(n.args), n.line))
             self.too_early(decl, scope, n.line)
@@ -619,7 +629,7 @@ class Checker:
                     self.early.add((pos, id(need)))
                     chain = " -> ".join(via)
                     through = f" (through {chain})" if len(via) > 1 else ""
-                    self.report("error", f"{decl.name}() is called before '{need.name}' is defined: "
+                    self.report("error", f"{_called(decl)} is called before '{need.name}' is defined: "
                                 f"its body uses '{need.name}' on line {int(use)}{through}", pos)
             for name, where, argc, use in d.fn.timed:
                 if not runs_now(where):

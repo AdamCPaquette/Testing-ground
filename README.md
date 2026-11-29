@@ -62,6 +62,10 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   powers like `10 ** 10 ** 10` are an error rather than a hang.
 - Everything is an expression; blocks `{ ... }` evaluate to their last expression.
 - Lexical scope with closures; `let` declares, `=` reassigns an existing name.
+  A function body sees names defined later in its block, since it runs when
+  called: `let f = fn() -> z; let z = 7; f()` is 7, and mutual recursion
+  needs no forward declarations. Calling `f()` before `z` exists is an
+  error, which `kiln check` reports ahead of time.
 - Only `nil` and `false` are falsy.
 - `==` is typed (`1 == true` is false) but `1 == 1.0` is true.
 - Semicolons are optional. A `(` or `[` on a new line starts a new expression
@@ -900,6 +904,17 @@ meantime, the call is fine. Since turn 62 a function literal called on the
 spot, `(fn() -> b)()`, is judged the same way, since it runs now. Its argument
 count is checked too, and in `let z = (fn() -> z)()` the body reads the outer
 `z`, so an otherwise unread new `z` is reported unused.
+
+A function literal has no name, so since turn 63 these messages call it by
+the line it starts on: `the function on line 3 takes 1 arg, got 2`.
+
+`tests/test_check_timing.py` (turn 63) checks the other side: 400 random
+programs of top-level values and functions, defined in random orders, with
+calls mixed in. About four in five fail at run time with "undefined name", and
+the checker must report an error for exactly those. The failing name is often
+reached through a chain of calls, which the checker reports as `(through f2 ->
+f0)`. With the checker's too-early analysis switched off, 130 of them
+disagree.
 
 `tests/test_check_programs.py` runs `kiln check` on 300 random well-typed
 programs from `tests/kiln/programs.kn`. They use nested `let`s that shadow,

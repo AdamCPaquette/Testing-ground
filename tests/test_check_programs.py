@@ -76,12 +76,16 @@ class TestImmediatelyCalledFunctions(unittest.TestCase):
 
     def test_a_later_name_is_not_there_yet(self):
         self.assertEqual(self.diags("(fn() -> b)(); let b = 1; b"),
-                         [("error", "fn() is called before 'b' is defined: its body uses 'b' on line 1")])
+                         [("error", "the function on line 1 is called before 'b' is defined: its body uses 'b' on line 1")])
         # A function it returns runs later, so that one is fine.
         self.assertEqual(self.diags("let g = (fn() -> fn() -> b)(); let b = 1; g()"), [])
 
     def test_its_arguments_are_counted(self):
-        self.assertEqual(self.diags("(fn(a) -> a)(1, 2)"), [("error", "fn() takes 1 arg, got 2")])
+        self.assertEqual(self.diags("(fn(a) -> a)(1, 2)"), [("error", "the function on line 1 takes 1 arg, got 2")])
+        # Turn 63: the message names the line the function starts on, not the
+        # line of the call, which may be further down.
+        self.assertEqual(self.diags("(fn(a) ->\n  a + 1)(1, 2)"),
+                         [("error", "the function on line 1 takes 1 arg, got 2")])
         self.assertEqual(self.diags("(fn(a) -> a)(z)"), [])
 
 

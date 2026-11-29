@@ -19,6 +19,17 @@ let tick = make_counter()
 tick(); tick()
 tick()
 
+# %% Closures see later definitions
+# A function's body runs when it's called, so it sees names defined after it
+# in the same block. That makes mutual recursion work with no forward
+# declarations. Calling it before the name exists is an error, and `kiln
+# check` reports it before the program runs.
+let is_even = fn(n) -> n == 0 or is_odd(n - 1)
+let is_odd = fn(n) -> n != 0 and is_even(n - 1)
+let shout = fn() -> upper(word)
+let word = "later"
+[is_even(10), is_odd(7), shout()]
+
 # %% Strings
 # Interpolation takes any expression, and errors inside `{...}` point at the
 # exact column.

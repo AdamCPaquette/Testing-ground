@@ -34,6 +34,25 @@ tick()
 => 3
 ```
 
+## Closures see later definitions
+
+A function's body runs when it's called, so it sees names defined after it
+in the same block. That makes mutual recursion work with no forward
+declarations. Calling it before the name exists is an error, and `kiln
+check` reports it before the program runs.
+
+```kiln
+let is_even = fn(n) -> n == 0 or is_odd(n - 1)
+let is_odd = fn(n) -> n != 0 and is_even(n - 1)
+let shout = fn() -> upper(word)
+let word = "later"
+[is_even(10), is_odd(7), shout()]
+```
+
+```text
+=> [true, true, "LATER"]
+```
+
 ## Strings
 
 Interpolation takes any expression, and errors inside `{...}` point at the
@@ -129,9 +148,9 @@ ok: 42
 error: negative age -1
 not a number: "old"
 error: index 10 out of range for list of length 3
-  --> docs/tour.kn#cell8:73:28
+  --> docs/tour.kn#cell9:84:28
      |
-  73 | print(try(fn() -> [1, 2, 3][10]).report)
+  84 | print(try(fn() -> [1, 2, 3][10]).report)
      |                            ^
 call stack (innermost first):
   in <anon>, called by a builtin
