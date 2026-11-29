@@ -1,5 +1,6 @@
 """Tree-walking evaluator for Kiln."""
 import difflib
+import math
 import os
 import sys
 from . import ast as A
@@ -142,8 +143,14 @@ def _show_key(k):
     return f"[{repr_(k)}]"
 
 
+_REPR_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "{": "\\{", "}": "\\}"}
+
+
 def repr_(v):
-    return '"' + v.replace('"', '\\"') + '"' if isinstance(v, str) else show(v)
+    """A string as Kiln source (so `{` is escaped, never read as a hole)."""
+    if isinstance(v, str):
+        return '"' + "".join(_REPR_ESCAPES.get(c, c) for c in v) + '"'
+    return show(v)
 
 
 def type_name(x):
@@ -266,7 +273,96 @@ class Interpreter:
         def remove(m, k):
             return need_map("remove", m).pop(_key(k), None)
 
+        def need(kind, name, *vals):
+            check = {"string": lambda v: isinstance(v, str), "number": _num,
+                     "list": lambda v: isinstance(v, list)}[kind]
+            for v in vals:
+                if not check(v):
+                    raise KilnRuntimeError(f"{name}() expects a {kind}, got {type_name(v)} {repr_(v)}")
+            return vals[0]
+
+        def split(s, sep=None):
+            need("string", "split", s)
+            if sep is None:
+                return s.split()                 # on runs of whitespace
+            if need("string", "split", sep) == "":
+                return list(s)
+            return s.split(sep)
+
+        def num(s):
+            """Parse a number from a string; nil if it isn't one."""
+            if _num(s):
+                return s
+            need("string", "num", s)
+            try:
+                return int(s.replace("_", ""))
+            except ValueError:
+                try:
+                    f = float(s)
+                    return f if f == f and abs(f) != float("inf") else None
+                except ValueError:
+                    return None
+
+        def round_(x, digits=0):
+            need("number", "round", x, digits)
+            r = round(x, int(digits))            # banker's rounding, like Python
+            return int(r) if digits == 0 else r
+
+        def sqrt(x):
+            if need("number", "sqrt", x) < 0:
+                raise KilnRuntimeError(f"sqrt() of negative number {show(x)}")
+            r = x ** 0.5
+            return int(r) if isinstance(x, int) and int(r) ** 2 == x else r
+
+        def sort_by(xs, key):
+            need("list", "sort_by", xs)
+            decorated = [(_sort_key(self.call(key, [x], None), "sort_by"), i, x)
+                         for i, x in enumerate(xs)]
+            try:
+                decorated.sort(key=lambda t: (t[0], t[1]))   # stable
+            except TypeError:
+                raise KilnRuntimeError("sort_by(): keys must all be numbers, all strings, or lists of those") from None
+            return [x for _, _, x in decorated]
+
+        def sort(xs):
+            need("list", "sort", xs)
+            keys = [_sort_key(x, "sort") for x in xs]
+            try:
+                order = sorted(range(len(xs)), key=lambda i: keys[i])
+            except TypeError:
+                raise KilnRuntimeError("sort(): can't order a mix of numbers and strings") from None
+            return [xs[i] for i in order]
+
+        def index_of(xs, x):
+            """Position of a substring in a string, or of an item in a list; nil if absent."""
+            if isinstance(xs, str):
+                i = xs.find(need("string", "index_of", x))
+                return i if i >= 0 else None
+            for i, item in enumerate(need("list", "index_of", xs)):
+                if _eq(item, x):
+                    return i
+            return None
+
+        def text(name, f):
+            return lambda s, *a: f(need("string", name, s, *a), *a)
+
         builtins = {
+            # strings
+            "split": split, "num": num,
+            "upper": text("upper", str.upper), "lower": text("lower", str.lower),
+            "trim": text("trim", str.strip),
+            "starts_with": text("starts_with", str.startswith),
+            "ends_with": text("ends_with", str.endswith),
+            "replace": text("replace", str.replace),
+            "repeat": lambda s, n: need("string", "repeat", s) * int(need("number", "repeat", n)),
+            "index_of": index_of,
+            # numbers
+            "abs": lambda x: abs(need("number", "abs", x)),
+            "floor": lambda x: math.floor(need("number", "floor", x)),
+            "ceil": lambda x: math.ceil(need("number", "ceil", x)),
+            "round": round_, "sqrt": sqrt,
+            # ordering
+            "sort": sort, "sort_by": sort_by,
             "keys": lambda m: list(need_map("keys", m).keys()),
             "values": lambda m: list(need_map("values", m).values()),
             "entries": lambda m: [[k, v] for k, v in need_map("entries", m).items()],
@@ -295,6 +391,8 @@ class Interpreter:
     def eval_Num(self, n, env): return n.value
     def eval_Str(self, n, env): return n.value
     def eval_Bool(self, n, env): return n.value
+    def eval_Template(self, n, env):
+        return "".join(p if isinstance(p, str) else show(self.eval(p, env)) for p in n.parts)
     def eval_Nil(self, n, env): return None
     def eval_Var(self, n, env): return env.get(n.name, n.line)
     def eval_ListLit(self, n, env):
@@ -390,6 +488,8 @@ class Interpreter:
         if op == "!=": return not _eq(a, b)
         if op == "+" and isinstance(a, str) and isinstance(b, str): return a + b
         if op == "+" and isinstance(a, list) and isinstance(b, list): return a + b
+        if op in ("<", "<=", ">", ">=") and isinstance(a, str) and isinstance(b, str):
+            return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
         if not (_num(a) and _num(b)):
             raise KilnRuntimeError.at(n.line, f"cannot apply '{op}' to {type_name(a)} {repr_(a)} and {type_name(b)} {repr_(b)}")
         if op == "+": return a + b
@@ -511,6 +611,15 @@ class Interpreter:
             raise
         finally:
             self.depth -= 1
+
+
+def _sort_key(v, who):
+    """Numbers, strings and lists of them are orderable; bools/nil/maps aren't."""
+    if _num(v) or isinstance(v, str):
+        return v
+    if isinstance(v, list):
+        return tuple(_sort_key(x, who) for x in v)
+    raise KilnRuntimeError(f"{who}(): can't order {type_name(v)} {repr_(v)}")
 
 
 def _eq(a, b):

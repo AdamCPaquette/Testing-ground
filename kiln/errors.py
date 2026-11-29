@@ -65,7 +65,8 @@ class KilnError(Exception):
             shown = frames[:max_frames]
             for name, pos, repeat in shown:
                 times = f"  (x{repeat})" if repeat > 1 else ""
-                out.append(f"  in {name}, called at {_where(pos)}{times}")
+                site = f"called at {_where(pos)}" if pos else "called by a builtin"
+                out.append(f"  in {name}, {site}{times}")
             if len(frames) > max_frames:
                 out.append(f"  ... {len(frames) - max_frames} more")
         return "\n".join(out)

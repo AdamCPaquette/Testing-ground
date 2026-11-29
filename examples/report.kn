@@ -1,0 +1,32 @@
+# Text processing with interpolation and the string stdlib.
+
+let poem = "
+the kiln is hot and the clay is wet
+the glaze is bright and the fire is set
+we shape the clay and we wait for the fire
+"
+
+let words = poem |> trim |> split |> filter(fn(w) -> len(w) > 2)
+let counts = tally(words)
+
+let ranked = entries(counts)
+  |> sort_by(fn([word, n]) -> [-n, word])     # most frequent first, then a-z
+  |> take(5)
+
+let width = ranked |> map(fn([w, _]) -> len(w)) |> max
+print("top words ({len(uniq(words))} distinct, {len(words)} total):")
+for [i, [word, n]] in enumerate(ranked) {
+  print("  {i + 1}. {pad_right(word, width)} {repeat("*", n)} {n}")
+}
+
+# Strings sort and compare alphabetically.
+let lines_by_length = poem |> trim |> lines |> sort_by(len)
+print("shortest line: \"{lines_by_length[0]}\"")
+print("longest word: {words |> sort_by(fn(w) -> -len(w)) |> fn(ws) -> ws[0]}")
+
+# Parsing numbers back out of text, with nil for anything that isn't one.
+let row = "12, 7.5, oops, 30"
+let nums = split(row, ",") |> map(trim) |> map(num)
+let good = filter(nums, fn(x) -> x != nil)
+print("parsed {nums}: sum {sum(good)}, mean {round(sum(good) / len(good), 2)}")
+print("{upper("done")} \{braces stay literal\}")

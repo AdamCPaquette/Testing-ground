@@ -15,11 +15,12 @@ Grammar sketch (lowest to highest precedence):
     factor     := unary (('*'|'/'|'%') unary)*
     unary      := ('-'|'not') unary | postfix
     postfix    := primary ( '(' args ')' | '[' expr ']' )*
-    primary    := NUM | STR | true | false | nil | IDENT | '(' expr ')' | list
+    primary    := NUM | STR | template | true | false | nil | IDENT | '(' expr ')' | list
                 | block | if | while | for | match | fn
     match      := 'match' expr '{' (arm (','|';')?)* '}'
     arm        := pattern ('|' pattern)* ('if' expr)? '->' expr
     for        := 'for' pattern 'in' expr block
+    template   := '"' (chars | '{' expr '}')* '"'     # "\{" is a literal brace
     map        := '%{' (key ':' expr | IDENT | '...' expr) (',' ...)* '}'
                   key := IDENT | STR | '[' expr ']'
     pattern    := IDENT | literal | '[' (pattern ',')* ('...' IDENT)? ']'
@@ -210,6 +211,8 @@ class Parser:
             return A.Num(t.value)
         if self.match("STR"):
             return A.Str(t.value)
+        if self.match("TSTR"):
+            return self.template(t)
         if self.match("KW", "true"):
             return A.Bool(True)
         if self.match("KW", "false"):
@@ -243,6 +246,20 @@ class Parser:
         if self.match("KW", "fn"):
             return self.fn_rest()
         raise KilnSyntaxError.at(t.line, f"unexpected {t.value!r}")
+
+    def template(self, t):
+        """`"total: {a + b}!"` -> Template(["total: ", <a + b>, "!"])."""
+        parts = []
+        for part in t.value:
+            if isinstance(part, str):
+                parts.append(part)
+                continue
+            sub = Parser(part)
+            parts.append(sub.expr())
+            if not sub.check("EOF"):
+                got = sub.peek()
+                raise KilnSyntaxError.at(got.line, f"expected '}}' to end the interpolation, got {got.value!r}")
+        return A.Template(parts, t.line)
 
     def block(self):
         self.expect("OP", "{")

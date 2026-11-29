@@ -73,3 +73,8 @@ class PLit: value: object             # literal pattern: 0, -1.5, "quit", true, 
 class MatchArm: patterns: list; guard: object; body: object   # p1 | p2 if guard -> body
 @dataclass
 class Match: subject: object; arms: list; line: int = 0
+
+
+# -- turn 6: string interpolation -------------------------------------------
+@dataclass
+class Template: parts: list; line: int = 0   # [str | expr node], joined with str()

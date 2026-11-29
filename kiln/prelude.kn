@@ -122,3 +122,43 @@ let tally = fn(xs) {
 }
 
 let map_values = fn(m, f) -> entries(m) |> map(fn([k, v]) -> [k, f(v)]) |> from_entries
+
+# -- turn 6: more of the stdlib, in Kiln ------------------------------------
+
+# min/max of a list of numbers or of strings; nil for an empty list.
+let min = fn(xs) -> match xs {
+  [] -> nil
+  [first, ...rest] -> reduce(rest, fn(a, b) -> if b < a { b } else { a }, first)
+}
+let max = fn(xs) -> match xs {
+  [] -> nil
+  [first, ...rest] -> reduce(rest, fn(a, b) -> if b > a { b } else { a }, first)
+}
+
+let flat_map = fn(xs, f) {
+  let out = []
+  for x in xs { for y in f(x) { push(out, y) } }
+  out
+}
+
+let uniq = fn(xs) {
+  let seen = %{}
+  let out = []
+  for x in xs {
+    if not has(seen, x) { seen[x] = true; push(out, x) }
+  }
+  out
+}
+
+let lines = fn(s) -> split(s, "\n")
+let chars = fn(s) -> [...s]
+let contains_text = fn(s, sub) -> index_of(s, sub) != nil
+
+let pad_left = fn(s, width) {
+  let s = str(s)
+  "{repeat(" ", max([0, width - len(s)]))}{s}"
+}
+let pad_right = fn(s, width) {
+  let s = str(s)
+  "{s}{repeat(" ", max([0, width - len(s)]))}"
+}

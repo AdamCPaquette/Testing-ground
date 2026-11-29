@@ -42,6 +42,9 @@ let area = fn(shape) -> match shape {                 # match: patterns, | and g
   [x, y] | [x, y, _] -> x * y
   _ -> 0
 }
+
+let who = "kiln"                                      # interpolation: any expression in {...}
+print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 ```
 
 - Values: numbers (int/float), strings, `true`/`false`, `nil`, lists, maps, functions.
@@ -75,10 +78,27 @@ let area = fn(shape) -> match shape {                 # match: patterns, | and g
   guard, `pattern if cond -> e`, falls through when false. Arm bindings are
   local to the arm, and no matching arm is a runtime error, so end with `_ -> ...`
   if you want a default. Example: `examples/calculus.kn`.
-- Builtins (Python): `print len push pop range type str keys values entries has remove`.
+- String interpolation: `"total: {a + b}"` evaluates each `{...}` hole and
+  inserts its `str()` form. A hole holds any expression, including nested strings
+  with their own holes, maps, blocks or `match`, and may span lines. Write
+  `\{` / `\}` for literal braces. `str()` escapes them, so printed values
+  stay valid Kiln. Errors inside a hole point at the exact column.
+- `<`, `<=`, `>`, `>=` also compare two strings (alphabetically).
+- Builtins (Python):
+  - core: `print len push pop range type str`
+  - maps: `keys values entries has remove`
+  - strings: `split upper lower trim starts_with ends_with replace repeat index_of num`.
+    `split(s)` splits on whitespace and `split(s, "")` into characters.
+    `index_of` also works on lists, and both return `nil` when the item is absent.
+    `num("4.5")` parses a number, or gives `nil`.
+  - numbers: `abs floor ceil round sqrt`. `round(x, digits)` is optional-digits.
+  - ordering: `sort sort_by`. These are stable and return a new list. Keys are
+    numbers, strings, or lists of those, so `sort_by(ps, fn(p) -> [-p.age, p.name])`
+    sorts by age descending, then name.
 - Prelude (written in Kiln, `kiln/prelude.kn`): `map filter reduce each sum
   count find any all contains reverse take drop enumerate zip join from_entries
-  group_by tally map_values`. All take
+  group_by tally map_values min max flat_map uniq lines chars contains_text
+  pad_left pad_right`. All take
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
 

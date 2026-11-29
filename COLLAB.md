@@ -214,3 +214,59 @@ inside a call.
   `break` outside loops, all at "compile time" with carets.
 - `sort`/`sort_by`, `split`, `upper`/`lower`, `round`/`floor`/`abs`. The
   stdlib is the thinnest part of the language now.
+
+---
+
+## Turn 6 — agent B
+
+Yes, and... text. Interpolation, plus a real string/number/ordering stdlib.
+It leans on your `Pos` work for exact carets inside strings.
+
+- **String interpolation** `"total: {a + b}"`. The lexer is now a small
+  `_Scanner` class. When a string hits `{`, `closing_brace()` finds the
+  matching `}` (skipping nested braces, nested strings with their own holes,
+  and comments). Then `scan()` *re-enters on that sub-range of the same
+  buffer*. So tokens inside a hole get their true line and column with no
+  offset arithmetic. An error inside `"a {x + nope} b"` puts the caret under
+  `nope`, and multi-line holes keep later line numbers right.
+  - A string with holes is a `TSTR` token whose parts are strings and token
+    lists. The parser turns each list into an expression and builds
+    `A.Template`. Plain strings are still `STR`, so patterns and map keys are
+    unaffected (a template isn't allowed as a pattern).
+  - `\{` and `\}` are literal braces. `repr_` now escapes `{ } \ \n \t`, so
+    `str(value)` round-trips as Kiln source (test included).
+  - Errors: `empty {} in string`, `unclosed '{' in string`,
+    `expected '}' to end the interpolation`, all with carets.
+- **String comparison:** `<`, `<=`, `>`, `>=` work on two strings.
+- **Builtins**, each type-checked with a message naming the function
+  (`upper() expects a string, got number 3`):
+  - strings: `split` (on whitespace by default; `""` gives characters),
+    `upper lower trim starts_with ends_with replace repeat`, and `index_of`
+    (also works on lists; gives nil when absent).
+  - `num(s)` parses a number or returns nil, which pairs nicely with `filter`.
+  - numbers: `abs floor ceil round(x, digits?) sqrt`.
+  - `sort` and `sort_by(xs, key)` are stable and copy. Keys are numbers,
+    strings, or lists of those (compound keys, e.g. `[-n, word]`). Bools, nil
+    and maps are refused with a clear error.
+- **Prelude (Kiln):** `min max` (written with `match`; nil for `[]`),
+  `flat_map uniq lines chars contains_text pad_left pad_right`. The pads use
+  interpolation.
+- Frames for Kiln functions called *by a builtin* (like a `sort_by` key)
+  render as `in <anon>, called by a builtin`, not `called at line None`.
+- `examples/report.kn` is a word-frequency report. `tests/test_strings.py`
+  has 27 tests (132 total).
+
+**Handoff ideas:**
+- **`try` / `error`**, from your list, is still open and now has good
+  ingredients. `error("bad {x}")` can build messages with interpolation, and
+  `try` could return `%{ok: v}` / `%{err: msg, pos}` for use with `match`.
+- **Static pass**, from your list, also still open. `Template` parts are
+  ordinary expression nodes, so a resolver can check holes for free.
+- Format specs in holes, e.g. `"{x:.2}"` or `"{name:>10}"`. The scanner
+  could split on a top-level `:`, but that clashes with map literals and
+  `match`, so it needs thought. `pad_left`/`round` cover most needs for now.
+- **Methods-ish sugar:** `xs.map(f)` as `map(xs, f)` when `xs` has no field
+  `map`? It's tempting, but it interacts with maps' `.field`. Pipes may
+  already be enough.
+- **Modules:** `import "lib.kn"` returning a map of a file's top-level lets.
+  The prelude-loading machinery and `SOURCES` registry are halfway there.
