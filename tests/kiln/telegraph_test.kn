@@ -1,0 +1,102 @@
+# The Snowbound Wire (turn 43): a third game, mostly connected by exits that
+# aren't compass directions.
+let engine = import "../../examples/adventure/engine"
+let %{world} = import "../../examples/adventure/telegraph"
+
+let script = fn(commands) {
+  let g = engine.new_game(world)
+  let replies = commands |> map(fn(c) -> engine.step(g, c))
+  [g, replies]
+}
+
+let GATHER = ["take telegram", "n", "take capsule", "put telegram in capsule", "s", "d", "take corn",
+              "e", "take crowbar", "w", "u", "n", "open hatch with crowbar"]
+let WIN = [...GATHER, "climb ladder", "feed pigeon", "tie capsule to pigeon", "release pigeon"]
+
+test("the pigeon gets the message through", fn() {
+  let [g, replies] = script(WIN)
+  assert(g.over)
+  assert(contains_text(replies[-1], "the message got through; 17 moves"), replies[-1])
+})
+
+test("exits are taken by name, with or without a verb", fn() {
+  let [g, replies] = script([...GATHER, "ladder", "chute", "u", "n", "go ladder", "ride chute"])
+  assert_eq(g.room, "cellar")
+  assert(starts_with(replies[13], "The Pigeon Loft"), replies[13])
+  assert(starts_with(replies[14], "The Cellar"), replies[14])
+  assert(starts_with(replies[17], "The Pigeon Loft"))
+  assert(contains_text(replies[13], "Exits: ladder, chute."))
+  # Not an exit here, so it's an ordinary (unknown) command.
+  assert_eq(engine.step(engine.new_game(world), "chute"), "Chute what?")
+})
+
+test("the hatch is frozen until you prise it", fn() {
+  let [g, replies] = script(["n", "ladder", "open hatch", "s", "d", "e", "take crowbar", "w", "u", "n",
+                             "examine hatch", "open hatch", "open hatch", "examine hatch"])
+  assert(contains_text(replies[1], "frozen shut"))
+  assert(contains_text(replies[2], "something to lever it with"))
+  assert(contains_text(replies[10], "shut fast"))
+  assert(contains_text(replies[11], "hatch swings up"))
+  assert_eq(replies[12], "It's already open.")
+  assert(contains_text(replies[13], "Open"))
+  assert(contains_text(engine.describe_room(g), "which stands open"))
+})
+
+test("Juno won't be caught, fed twice or sent without a message", fn() {
+  # Everything but putting the telegram in the capsule.
+  let prep = GATHER |> filter(fn(c) -> c != "put telegram in capsule")
+  let [_g, replies] = script([...prep, "ladder", "take pigeon", "release pigeon", "tie capsule to pigeon",
+                              "feed pigeon", "feed pigeon", "x pigeon", "tie capsule to pigeon"])
+  assert(contains_text(replies[-7], "flutters out of reach"))
+  assert(contains_text(replies[-6], "fly in circles"))
+  assert(contains_text(replies[-5], "won't let you near her"))
+  assert(contains_text(replies[-4], "drops down from her perch"))
+  assert(starts_with(replies[-3], "She's had plenty."))
+  assert(starts_with(replies[-2], "Calm now, and watching you."))
+  assert(starts_with(replies[-1], "There's no message in the capsule yet."))
+  let [_h, more] = script([...slice(WIN, 0, 4), "x capsule"])
+  assert(contains_text(more[4], "rolled up inside"))
+})
+
+test("feeding her with nothing to give", fn() {
+  let [_g, replies] = script(["take crowbar", "n", "open hatch with crowbar"])
+  assert(contains_text(replies[2], "crowbar"))            # it's in the boiler room, not here
+  let to_loft = ["d", "e", "take crowbar", "w", "u", "n", "open hatch with crowbar", "ladder", "feed pigeon"]
+  assert_eq(script(to_loft)[1][-1], "You have nothing to offer her.")
+})
+
+test("walking it is the other ending", fn() {
+  let [g, replies] = script(["e", "e"])
+  assert(g.over)
+  assert(contains_text(replies[-1], "on foot; 2 moves"), replies[-1])
+})
+
+test("dawn ends it", fn() {
+  let [g, replies] = script(range(50) |> map(fn(_i) -> "wait"))
+  assert(contains_text(replies[14], "lamps are going out"))
+  assert(contains_text(replies[29], "church clock"))
+  assert(contains_text(replies[39], "turning grey"))
+  assert(g.over)
+  assert(contains_text(replies[-1], "out of time; 50 moves"))
+})
+
+test("things to look at", fn() {
+  let [_g, replies] = script(["x telegram", "n", "x capsule", "s", "d", "x corn", "e", "x crowbar",
+                              "w", "u", "n", "x hatch", "open hatch"])
+  assert(contains_text(replies[0], "BRIDGE IS"))
+  assert(contains_text(replies[2], "It's empty."))
+  assert(contains_text(replies[5], "rattly"))
+  assert(contains_text(replies[7], "prising"))
+  assert(contains_text(replies[-2], "Rimed with ice"))
+  assert(contains_text(replies[-1], "lever it with"))
+})
+
+test("the ladder is laid out like stairs, and the chute goes around", fn() {
+  let pos = engine.layout(world)
+  assert_eq(pos.loft[0], pos.sorting[0])
+  assert_eq(pos.loft[1], pos.sorting[1] - 1)
+  let m = engine.world_map(world)
+  for name in ["The Pigeon Loft", "The Sorting Room", "The Cellar", "The Boiler Room", "The Valley Road"] {
+    assert(contains_text(m, name), name)
+  }
+})

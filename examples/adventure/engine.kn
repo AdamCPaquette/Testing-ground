@@ -260,6 +260,10 @@ let _command = fn(g, words) {
     ["map"] | ["m"] -> map_of(g)
     ["quit"] | ["q"] -> finish(g, "You put down your tools and go home.")
     ["go", dir] | [dir] if has(DIRECTIONS, dir) -> _go(g, DIRECTIONS[dir])
+    # An exit that isn't a compass direction ("ladder", "chute") is taken by
+    # name: `ladder`, `go ladder`, `climb ladder`, `ride chute`, `enter lift`.
+    [way] if has(g.world.rooms[g.room].exits, way) -> _go(g, way)
+    [verb, way] if contains(["go", "enter", "climb", "ride"], verb) and has(g.world.rooms[g.room].exits, way) -> _go(g, way)
     ["go", ..._] -> "Go where?"
     [verb, ...rest] -> {
       let phrases = _phrases(rest)
@@ -287,7 +291,8 @@ let _command = fn(g, words) {
 # up the page, east is right, and up/down are drawn like north/south. A room
 # whose natural spot is taken goes further along the same direction. Other
 # exits ("passage", "bridge") place a room diagonally, but only once compass
-# exits have placed everything they reach. Exits between rooms that aren't in
+# exits have placed everything they reach, unless the exit says how to lay it
+# out (`%{to: "loft", like: "up"}`). Exits between rooms that aren't in
 # line, or that have a room in the way, are drawn as paths around the boxes
 # (`draw.find_path`). The
 # layout depends only on the world, so the map never shifts as you explore.
@@ -319,8 +324,11 @@ let layout = fn(world) {
       let [x, y] = pos[id]
       for [dir, exit] in entries(world.rooms[id].exits) {
         let to = _target(exit)
-        if not has(pos, to) and (has(_STEP, dir) or not compass_only) {
-          let [dx, dy] = _STEP[dir] or [1, 1]
+        # An exit can say which way it runs for the layout: a ladder that
+        # goes `like: "up"` is placed above, though you take it by name.
+        let way = if type(exit) == "map" and exit.like != nil { exit.like } else { dir }
+        if not has(pos, to) and (has(_STEP, way) or not compass_only) {
+          let [dx, dy] = _STEP[way] or [1, 1]
           let k = 1
           while has(taken, "{x + k * dx},{y + k * dy}") { k = k + 1 }
           place_at(to, x + k * dx, y + k * dy)

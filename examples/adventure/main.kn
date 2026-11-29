@@ -1,11 +1,13 @@
 # Play a text adventure:  python -m kiln examples/adventure/main.kn [game] [save-file]
-#   game: firing (The Last Firing, the default) or lighthouse (The Keeper's Light)
+#   game: firing (The Last Firing, the default), lighthouse (The Keeper's Light)
+#         or telegraph (The Snowbound Wire)
 # (or pipe in commands:  printf 'look\ni\n' | python -m kiln examples/adventure/main.kn)
-# `save` and `load` use the save file (default: last-firing.save or lighthouse.save).
+# `save` and `load` use the save file (default: <game>.save, e.g. last-firing.save).
 let engine = import "engine"
 let GAMES = %{
   firing: [fn() -> (import "game").world, "last-firing.save"],
   lighthouse: [fn() -> (import "lighthouse").world, "lighthouse.save"],
+  telegraph: [fn() -> (import "telegraph").world, "telegraph.save"],
 }
 # The first argument picks a game if it names one; otherwise it's the save file.
 let [name, rest] = match args() {

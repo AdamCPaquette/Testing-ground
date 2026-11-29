@@ -7,6 +7,7 @@ let draw = import "draw"
 let engine = import "../examples/adventure/engine"
 let firing = import "../examples/adventure/game"
 let lighthouse = import "../examples/adventure/lighthouse"
+let telegraph = import "../examples/adventure/telegraph"
 
 # Kiln's pipeline, as in the gallery's "Tables and junctions" cell.
 let pipeline = fn() {
@@ -56,6 +57,7 @@ let replay = fn(world, commands) {
 let PICTURES = [
   ["the-last-firing.svg", mid_game],
   ["the-keepers-light.svg", whole(lighthouse.world)],
+  ["the-snowbound-wire.svg", whole(telegraph.world)],
   ["pipeline.svg", pipeline],
   ["the-last-firing-replay.svg", fn() -> replay(firing.world, FIRING_WIN)],
 ]

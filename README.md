@@ -224,6 +224,24 @@ runs on the same engine, with no changes to the engine except one feature:
   with. The tide is a flag that starts set, and the clock clears it at move
   25, closing the passage for good.
 
+**A third game.** In *The Snowbound Wire* (`examples/adventure/telegraph.kn`,
+`main.kn telegraph`), you are the night clerk in a snowed-in telegraph
+office:
+- The wire dies halfway through an urgent message, so the message has to go
+  by pigeon. You prise open the frozen loft hatch, coax the office's fastest
+  bird down with corn, and clip the message to her leg. Walking it through
+  the snow is the slow ending.
+- Most of its ways round aren't compass directions (a ladder through the
+  hatch, a mail chute from the loft to the cellar), so the engine gained
+  two features:
+  - **An exit is taken by its name** when the room has it: `ladder`,
+    `climb ladder`, `ride chute`, `go chute`, `enter ...`.
+  - **An exit can say how to lay it out**: `%{to: "loft", like: "up"}`
+    puts the loft above the sorting room, though you climb a ladder to
+    reach it. The chute, with no hint, is drawn as a path around the boxes:
+
+![The map of The Snowbound Wire](docs/pictures/the-snowbound-wire.svg)
+
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some
 of them locked. It draws each one whole, and again after a random walk with

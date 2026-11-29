@@ -1,0 +1,136 @@
+# The Snowbound Wire: a third game for engine.kn (turn 43).
+# Play it:  python -m kiln examples/adventure/main.kn telegraph
+#
+# Most of its ways round aren't compass directions: a ladder up through a
+# hatch, a mail chute down from the loft and a coal chute in the cellar. You
+# take them by name (`ladder`, `climb ladder`, `ride chute`). The map lays
+# the rooms out by their compass exits first and draws the rest as paths
+# around the boxes.
+
+let %{flag, set_flag, take_away, finish} = import "engine"
+
+let title = "THE SNOWBOUND WIRE"
+
+let intro = "You are the night clerk at the Hollin telegraph office, and it has been snowing since noon. At ten past one the sounder starts clicking: a message from Greystone Farm, across the valley. DOCTOR NEEDED AT ONCE CHILD FEVER BRIDGE IS - and then nothing. The wire has gone down under the snow. Dr Maren lives across the river from the farm, and the road between is closed. But the office still keeps pigeons."
+
+let rooms = %{
+  counter: %{
+    name: "The Front Counter",
+    desc: "A wooden counter with a brass grille, and the sounder silent on its desk. The sorting room is north, stairs go down to the cellar, and the street door is east.",
+    exits: %{north: "sorting", down: "cellar", east: "street"},
+    items: ["telegram"],
+  },
+  sorting: %{
+    name: "The Sorting Room",
+    desc: fn(g) -> "Pigeonholes from floor to ceiling, and a long table under a gas lamp. An iron ladder is bolted to the wall, up to a hatch in the ceiling" +
+      (if flag(g, "hatch_open") { ", which stands open." } else { ", which is shut fast with ice." }) + " The counter is south.",
+    exits: %{
+      south: "counter",
+      ladder: %{to: "loft", like: "up", needs: "hatch_open", refuse: "You climb the ladder and shove at the hatch, but it's frozen shut. You need something to lever it with."},
+    },
+    items: ["capsule", "hatch"],
+  },
+  loft: %{
+    name: "The Pigeon Loft",
+    desc: "A low loft under the roof, warm with birds. A little door in the gable opens onto the snow. The ladder goes back down, and a mail chute in the corner drops to the cellar.",
+    exits: %{ladder: %{to: "sorting", like: "down"}, chute: "cellar"},
+    items: ["pigeon"],
+  },
+  cellar: %{
+    name: "The Cellar",
+    desc: "Coal, old ledgers, and a sack of pigeon corn by the stairs. The mail chute ends in a basket here. The boiler room is east, and the stairs go up.",
+    exits: %{up: "counter", east: "boiler"},
+    items: ["corn"],
+  },
+  boiler: %{
+    name: "The Boiler Room",
+    desc: "The boiler ticks as it cools. Tools hang on nails over the coal heap. The cellar is west.",
+    exits: %{west: "cellar"},
+    items: ["crowbar"],
+  },
+  street: %{
+    name: "The High Street",
+    desc: "Snow to your knees, and more falling. The lamps are haloes. The office door is west. The valley road is east, if you can call it a road tonight.",
+    exits: %{west: "counter", east: "valley"},
+  },
+  valley: %{
+    name: "The Valley Road",
+    desc: "White on white.",
+    exits: %{west: "street"},
+  },
+}
+
+let items = %{
+  telegram: %{name: "the telegram", words: ["telegram", "message", "form", "paper"],
+              desc: "DOCTOR NEEDED AT ONCE CHILD FEVER BRIDGE IS - in your own pencil, and then the dash where the wire died."},
+  capsule: %{name: "a message capsule", words: ["capsule", "tube", "canister"],
+             desc: fn(g) -> if flag(g, "capsule_ready") { "A little aluminium tube with the telegram rolled up inside." } else { "A little aluminium tube with a clip, for a pigeon's leg. It's empty." }},
+  hatch: %{name: "the hatch", words: ["hatch", "trapdoor", "ceiling", "ice"], fixed: true,
+           desc: fn(g) -> if flag(g, "hatch_open") { "Open, with the loft's warmth coming down." } else { "Rimed with ice and shut fast." }},
+  pigeon: %{name: "a grey pigeon", words: ["pigeon", "bird", "pigeons", "birds", "juno"],
+            fixed: "She flutters out of reach and glares at you from a rafter.",
+            presence: fn(g) -> if flag(g, "pigeon_calm") { "Juno, the fastest of the office pigeons, is pecking up the last of the corn." } else { "The pigeons are restless in the cold. Juno, the fastest, is on a high perch." },
+            desc: fn(g) -> if flag(g, "pigeon_calm") { "Calm now, and watching you." } else { "Grey, sharp-eyed and too wary to come down." }},
+  corn: %{name: "a handful of corn", words: ["corn", "grain", "seed", "sack", "handful"],
+          desc: "Pigeon corn, dry and rattly."},
+  crowbar: %{name: "a crowbar", words: ["crowbar", "bar", "lever", "jemmy"],
+             desc: "Heavy, cold and good for prising."},
+}
+
+let rules = [
+  %{verbs: ["open", "prise", "prize", "pry", "lever", "force", "use"], objects: ["hatch", "crowbar"],
+    check: fn(g) -> if flag(g, "hatch_open") { "It's already open." } else { nil },
+    run: fn(g) {
+      set_flag(g, "hatch_open")
+      "You climb the ladder, jam the crowbar into the crack and heave. Ice cracks and showers down, and the hatch swings up into the loft."
+    }},
+  # Without the crowbar (a rule only fires when all its objects are at hand).
+  %{verbs: ["open", "prise", "prize", "pry", "lever", "force", "push", "lift"], objects: ["hatch"],
+    run: fn(g) -> if flag(g, "hatch_open") { "It's already open." } else { "It's frozen shut. You'd need something to lever it with." }},
+  %{verbs: ["put", "roll", "insert", "use", "fold"], objects: ["telegram", "capsule"],
+    run: fn(g) {
+      set_flag(g, "capsule_ready")
+      take_away(g, "telegram")
+      "You add a line in pencil, FOR DR MAREN BY PIGEON, roll the form tight and push it into the capsule."
+    }},
+  %{verbs: ["feed", "give", "offer", "throw", "use", "scatter"], objects: ["pigeon", "corn"],
+    run: fn(g) {
+      set_flag(g, "pigeon_calm")
+      take_away(g, "corn")
+      "You scatter the corn on the boards. Juno thinks about it, then drops down from her perch and starts to eat."
+    }},
+  # Feeding her with no corn to hand (the corn is used up once she's fed).
+  %{verbs: ["feed"], objects: ["pigeon"],
+    run: fn(g) -> if flag(g, "pigeon_calm") { "She's had plenty." } else { "You have nothing to offer her." }},
+  %{verbs: ["tie", "clip", "attach", "fix", "fasten", "put", "use"], objects: ["capsule", "pigeon"],
+    check: fn(g) -> if not flag(g, "pigeon_calm") { "She won't let you near her. She's cold and hungry and wary." }
+      else if not flag(g, "capsule_ready") { "There's no message in the capsule yet." } else { nil },
+    run: fn(g) {
+      set_flag(g, "capsule_tied")
+      take_away(g, "capsule")
+      "You pick Juno up gently and clip the capsule to her leg. She puffs up her feathers."
+    }},
+  %{verbs: ["release", "free", "send", "launch", "throw", "let"], objects: ["pigeon"],
+    check: fn(g) -> if not flag(g, "capsule_tied") { "Without a message she'd only fly in circles and come home." } else { nil },
+    run: fn(g) -> finish(g, "You open the gable door onto the whirling snow and let her go. Juno climbs, circles once over the roofs of Hollin, and is gone into the dark towards the river. An hour before dawn, a lantern bobs along the far bank: Dr Maren, with her bag. THE END (the message got through; {g.moves} moves)")},
+]
+
+# The valley road: setting out on foot is the other ending.
+let walk = fn(g) -> finish(g, "You set out on foot. The snow takes hours over every mile, and it is full light when you hammer on Dr Maren's door, frozen to the knees. She goes at once. The child will mend, but it was closer than it needed to be. THE END (on foot; {g.moves} moves)")
+
+# -- the night ------------------------------------------------------------------------
+
+let DAWN = 50
+
+let tick = fn(g) {
+  if g.room == "valley" { return walk(g) }
+  match g.moves {
+    15 -> "The snow keeps falling. The street lamps are going out one by one."
+    30 -> "Somewhere a church clock strikes three."
+    40 -> "The sky over the rooftops is turning grey."
+    n if n >= DAWN -> finish(g, "Dawn comes, white and silent. When the line crew get the wire mended at noon, Greystone Farm has already sent a boy on a horse. You did not get the message through. THE END (out of time; {g.moves} moves)")
+    _ -> nil
+  }
+}
+
+let world = %{title, intro, start: "counter", rooms, items, rules, tick}

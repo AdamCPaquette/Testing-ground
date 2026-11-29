@@ -95,7 +95,8 @@ class TestCoverage(unittest.TestCase):
         self.assertEqual(status, 0)
         rows = {l.split()[0]: l for l in out.getvalue().splitlines() if "%" in l}
         for path in ["kiln/prelude.kn", "kiln/lib/json.kn", "kiln/lib/random.kn", "kiln/lib/prop.kn",
-                     "kiln/lib/draw.kn", "examples/lisp/lisp.kn"]:
+                     "kiln/lib/draw.kn", "examples/lisp/lisp.kn", "examples/adventure/game.kn",
+                     "examples/adventure/lighthouse.kn", "examples/adventure/telegraph.kn"]:
             self.assertIn("100%", rows.get(path, ""), f"{path}: {rows.get(path)}")
         # The engine keeps one defensive arm no caller reaches (`_list_names([])`).
         self.assertIn("missed: 116", rows["examples/adventure/engine.kn"])
