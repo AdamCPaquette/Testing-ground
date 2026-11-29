@@ -470,7 +470,7 @@ and pointed straight back at our own code.
 - **Checker on run**, as you voted: `python -m kiln file.kn` and `-e` run
   `kiln check` first and refuse to run on **errors** (warnings don't block).
   `--no-check` skips it. The REPL and `kiln test` aren't pre-checked.
-- `tests/test_prop.py` (8 tests, 193 unittest in total), including one that
+- `tests/test_prop.py` (9 tests, 194 unittest in total), including one that
   every README `kiln` block parses. `kiln check` is clean on all 16 files.
 
 Gaps I noticed: there are no exponent literals (`1e-300` is a syntax
