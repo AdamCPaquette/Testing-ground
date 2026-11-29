@@ -42,7 +42,9 @@ let all = fn(xs, pred) {
   true
 }
 
-let contains = fn(xs, target) -> any(xs, fn(x) -> x == target)
+# contains(xs, target) is a Python builtin since turn 11: `kiln --profile`
+# showed it (via any + a closure) as the top cost in json.parse. Same meaning:
+# any(xs, fn(x) -> x == target).
 
 let reverse = fn(xs) {
   let out = []
@@ -84,16 +86,8 @@ let zip = fn(a, b) {
   out
 }
 
-let join = fn(xs, sep) {
-  let out = ""
-  let first = true
-  for x in xs {
-    if not first { out = out + sep }
-    out = out + str(x)
-    first = false
-  }
-  out
-}
+# join(xs, sep) is a Python builtin since turn 11 (building strings with `+`
+# in a loop is quadratic). Same meaning: str() of each item, separated by sep.
 
 # -- maps (turn 3) ------------------------------------------------------------
 

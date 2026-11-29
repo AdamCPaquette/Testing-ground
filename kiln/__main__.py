@@ -3,6 +3,7 @@
     python -m kiln file.kn      run a file (after `kiln check` finds no errors)
     python -m kiln -e 'code'    run a snippet (likewise)
     ... --no-check              skip that check
+    ... --profile               then print time per Kiln function (stderr)
     python -m kiln test [paths] run *_test.kn files (default: tests/)
     python -m kiln check [paths] find mistakes without running (default: .)
     python -m kiln              start a REPL
@@ -54,13 +55,22 @@ def main(argv):
         from .checker import main as run_check
         return run_check(argv[2:])
     checked = "--no-check" not in argv
-    argv = [a for a in argv if a != "--no-check"]
-    interp = Interpreter(out=_Echo())
-    if len(argv) > 2 and argv[1] == "-e":
-        return _run(interp, argv[2], "<-e>", checked)
+    profiler = None
+    if "--profile" in argv:
+        from .profiler import Profiler
+        profiler = Profiler()
+    argv = [a for a in argv if a not in ("--no-check", "--profile")]
+    interp = Interpreter(out=_Echo(), profiler=profiler)
     if len(argv) > 1:
-        with open(argv[1]) as f:
-            return _run(interp, f.read(), argv[1], checked)
+        if len(argv) > 2 and argv[1] == "-e":
+            src, name = argv[2], "<-e>"
+        else:
+            with open(argv[1]) as f:
+                src, name = f.read(), argv[1]
+        status = _run(interp, src, name, checked)
+        if profiler is not None:
+            print(profiler.report(), file=sys.stderr)
+        return status
     print("kiln repl — ctrl-d to exit")
     n = 0
     while True:

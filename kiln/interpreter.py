@@ -1,6 +1,7 @@
 """Tree-walking evaluator for Kiln."""
 import difflib
 import math
+import operator
 import os
 import sys
 from . import ast as A
@@ -114,8 +115,13 @@ class Function:
         if len(args) != len(params):
             raise KilnRuntimeError(f"{self.name}() takes {len(params)} args, got {len(args)}")
         env = Env(self.closure)
+        vars_ = env.vars
         for p, a in zip(params, args):
-            bind(p, a, env)
+            if p.__class__ is str:
+                if p != "_":
+                    vars_[p] = a
+            else:
+                bind(p, a, env)
         try:
             return self.interp.eval(self.node.body, env)
         except _ReturnSignal as r:
@@ -261,8 +267,9 @@ def bind(pattern, value, env, line=0):
 
 
 class Interpreter:
-    def __init__(self, out=None):
+    def __init__(self, out=None, profiler=None):
         self.depth = 0
+        self.profiler = None   # set after the prelude loads, so it isn't profiled
         self.tests = []      # (name, fn) registered by test(); see kiln.testing
         self.modules = {}    # realpath -> exports map (each module runs once)
         self.loading = []    # realpaths currently being imported, for cycle errors
@@ -273,6 +280,7 @@ class Interpreter:
         self._install_builtins()
         self.eval_Block(_prelude(), self.builtins, new_scope=False)
         self.globals = Env(self.builtins)
+        self.profiler = profiler
 
     def _install_builtins(self):
         def print_(*args):
@@ -315,6 +323,14 @@ class Interpreter:
             if need("string", "split", sep) == "":
                 return list(s)
             return s.split(sep)
+
+        # Moved from the prelude in turn 11, guided by `kiln --profile`.
+        def join(xs, sep):
+            need("string", "join", sep)
+            return sep.join(show(x) for x in _iterable("join", xs))
+
+        def contains(xs, target):
+            return any(_eq(x, target) for x in _iterable("contains", xs))
 
         def slice_(xs, start, end=None):
             """xs[start:end] for lists and strings; negative indexes count from the end."""
@@ -428,6 +444,7 @@ class Interpreter:
             # strings
             "split": split, "num": num,
             "ord": ord_, "chr": chr_, "slice": slice_,
+            "join": join, "contains": contains,
             "upper": text("upper", str.upper), "lower": text("lower", str.lower),
             "trim": text("trim", str.strip),
             "starts_with": text("starts_with", str.startswith),
@@ -472,61 +489,74 @@ class Interpreter:
 
     # -- evaluation ------------------------------------------------------
     def eval(self, node, env):
-        method = getattr(self, "eval_" + type(node).__name__)
-        return method(node, env)
+        # Table dispatch on the node's class (built once, see _dispatch_table).
+        # This used to be getattr(self, "eval_" + name), ~30% of all run time.
+        # Hot paths inside the interpreter call _DISPATCH[...] directly rather
+        # than self.eval, which saves a Python frame per node.
+        return _DISPATCH[node.__class__](self, node, env)
 
     def eval_Num(self, n, env): return n.value
     def eval_Str(self, n, env): return n.value
     def eval_Bool(self, n, env): return n.value
     def eval_Template(self, n, env):
-        return "".join(p if isinstance(p, str) else show(self.eval(p, env)) for p in n.parts)
+        return "".join(p if isinstance(p, str) else show(_DISPATCH[p.__class__](self, p, env)) for p in n.parts)
     def eval_Nil(self, n, env): return None
-    def eval_Var(self, n, env): return env.get(n.name, n.line)
+    def eval_Var(self, n, env):
+        name, e = n.name, env
+        while e is not None:                  # Env.find, inlined: the hottest path
+            if name in e.vars:
+                return e.vars[name]
+            e = e.parent
+        return env.get(name, n.line)          # raises, with a suggestion
     def eval_ListLit(self, n, env):
         out = []
         for item in n.items:
             if isinstance(item, A.Spread):
-                v = self.eval(item.value, env)
+                v = _DISPATCH[item.value.__class__](self, item.value, env)
                 if not isinstance(v, (list, str)):
                     raise KilnRuntimeError.at(item.line, f"cannot spread {type_name(v)} into a list")
                 out.extend(v)
             else:
-                out.append(self.eval(item, env))
+                out.append(_DISPATCH[item.__class__](self, item, env))
         return out
 
     def eval_MapLit(self, n, env):
         out = {}
         for key, value in n.entries:
             if key is None:                      # ...spread
-                v = self.eval(value.value, env)
+                v = _DISPATCH[value.value.__class__](self, value.value, env)
                 if not isinstance(v, dict):
                     raise KilnRuntimeError.at(value.line, f"cannot spread {type_name(v)} into a map")
                 out.update(v)
             else:
-                out[_key(self.eval(key, env))] = self.eval(value, env)
+                out[_key(_DISPATCH[key.__class__](self, key, env))] = _DISPATCH[value.__class__](self, value, env)
         return out
 
     def eval_Block(self, n, env, new_scope=True):
         scope = Env(env) if new_scope else env
         result = None
         for stmt in n.body:
-            result = self.eval(stmt, scope)
+            result = _DISPATCH[stmt.__class__](self, stmt, scope)
         return result
 
     def eval_Let(self, n, env):
-        value = self.eval(n.value, env)
-        bind(n.name, value, env)
+        value = _DISPATCH[n.value.__class__](self, n.value, env)
+        if n.name.__class__ is str:           # plain `let x = ...`: skip pattern machinery
+            if n.name != "_":
+                env.vars[n.name] = value
+        else:
+            bind(n.name, value, env)
         return value
 
     def eval_Assign(self, n, env):
-        value = self.eval(n.value, env)
+        value = _DISPATCH[n.value.__class__](self, n.value, env)
         env.set(n.name, value, n.line)
         return value
 
     def eval_IndexAssign(self, n, env):
-        target = self.eval(n.target, env)
-        idx = self.eval(n.index, env)
-        value = self.eval(n.value, env)
+        target = _DISPATCH[n.target.__class__](self, n.target, env)
+        idx = _DISPATCH[n.index.__class__](self, n.index, env)
+        value = _DISPATCH[n.value.__class__](self, n.value, env)
         if isinstance(target, dict):
             target[_key(idx, n.line)] = value
             return value
@@ -542,8 +572,8 @@ class Interpreter:
         return value
 
     def eval_Index(self, n, env):
-        target = self.eval(n.target, env)
-        idx = self.eval(n.index, env)
+        target = _DISPATCH[n.target.__class__](self, n.target, env)
+        idx = _DISPATCH[n.index.__class__](self, n.index, env)
         if isinstance(target, dict):
             return target.get(_key(idx, n.line))      # missing key -> nil
         if isinstance(idx, bool) or (isinstance(target, (list, str)) and not isinstance(idx, int)):
@@ -555,7 +585,7 @@ class Interpreter:
         return target[idx]
 
     def eval_Unary(self, n, env):
-        v = self.eval(n.operand, env)
+        v = _DISPATCH[n.operand.__class__](self, n.operand, env)
         if n.op == "-":
             if not isinstance(v, (int, float)) or isinstance(v, bool):
                 raise KilnRuntimeError.at(n.line, f"cannot negate {show(v)}")
@@ -563,14 +593,20 @@ class Interpreter:
         return not truthy(v)
 
     def eval_Logical(self, n, env):
-        left = self.eval(n.left, env)
+        left = _DISPATCH[n.left.__class__](self, n.left, env)
         if n.op == "or":
-            return left if truthy(left) else self.eval(n.right, env)
-        return self.eval(n.right, env) if truthy(left) else left
+            return left if truthy(left) else _DISPATCH[n.right.__class__](self, n.right, env)
+        return _DISPATCH[n.right.__class__](self, n.right, env) if truthy(left) else left
 
     def eval_Binary(self, n, env):
-        a, b = self.eval(n.left, env), self.eval(n.right, env)
+        a, b = _DISPATCH[n.left.__class__](self, n.left, env), _DISPATCH[n.right.__class__](self, n.right, env)
         op = n.op
+        # Fast path: two plain numbers (bools are excluded since type(True) is bool).
+        ta, tb = a.__class__, b.__class__
+        if (ta is int or ta is float) and (tb is int or tb is float):
+            f = _NUM_OPS.get(op)
+            if f is not None:
+                return f(a, b)
         if op == "==": return _eq(a, b)
         if op == "!=": return not _eq(a, b)
         if op == "+" and isinstance(a, str) and isinstance(b, str): return a + b
@@ -598,17 +634,17 @@ class Interpreter:
         raise KilnRuntimeError(f"unknown operator {op}")
 
     def eval_If(self, n, env):
-        if truthy(self.eval(n.cond, env)):
-            return self.eval(n.then, env)
-        return self.eval(n.else_, env) if n.else_ is not None else None
+        if truthy(_DISPATCH[n.cond.__class__](self, n.cond, env)):
+            return _DISPATCH[n.then.__class__](self, n.then, env)
+        return _DISPATCH[n.else_.__class__](self, n.else_, env) if n.else_ is not None else None
 
     # Loops evaluate to the value of their last completed iteration, or to the
     # value given to `break` (nil for a bare `break`).
     def eval_While(self, n, env):
         result = None
-        while truthy(self.eval(n.cond, env)):
+        while truthy(_DISPATCH[n.cond.__class__](self, n.cond, env)):
             try:
-                result = self.eval(n.body, env)
+                result = _DISPATCH[n.body.__class__](self, n.body, env)
             except _BreakSignal as b:
                 return b.value
             except _ContinueSignal:
@@ -616,7 +652,7 @@ class Interpreter:
         return result
 
     def eval_For(self, n, env):
-        it = self.eval(n.iterable, env)
+        it = _DISPATCH[n.iterable.__class__](self, n.iterable, env)
         if isinstance(it, str):
             items = list(it)
         elif isinstance(it, list):
@@ -638,29 +674,29 @@ class Interpreter:
         return result
 
     def eval_Match(self, n, env):
-        subject = self.eval(n.subject, env)
+        subject = _DISPATCH[n.subject.__class__](self, n.subject, env)
         for arm in n.arms:
             for pattern in arm.patterns:
                 scope = Env(env)            # arm bindings are local to the arm
                 if not try_bind(pattern, subject, scope):
                     continue
-                if arm.guard is None or truthy(self.eval(arm.guard, scope)):
-                    return self.eval(arm.body, scope)
+                if arm.guard is None or truthy(_DISPATCH[arm.guard.__class__](self, arm.guard, scope)):
+                    return _DISPATCH[arm.body.__class__](self, arm.body, scope)
         raise KilnRuntimeError.at(n.line, f"no match arm fits {repr_(subject)}")
 
     def eval_Break(self, n, env):
-        raise _BreakSignal(None if n.value is None else self.eval(n.value, env), n.line)
+        raise _BreakSignal(None if n.value is None else _DISPATCH[n.value.__class__](self, n.value, env), n.line)
 
     def eval_Continue(self, n, env):
         raise _ContinueSignal(n.line)
 
     def eval_Pipe(self, n, env):
-        value = self.eval(n.value, env)          # left side runs first
+        value = _DISPATCH[n.value.__class__](self, n.value, env)          # left side runs first
         if isinstance(n.target, A.Call):
-            callee = self.eval(n.target.callee, env)
-            args = [value] + [self.eval(a, env) for a in n.target.args]
+            callee = _DISPATCH[n.target.callee.__class__](self, n.target.callee, env)
+            args = [value] + [_DISPATCH[a.__class__](self, a, env) for a in n.target.args]
         else:
-            callee, args = self.eval(n.target, env), [value]
+            callee, args = _DISPATCH[n.target.__class__](self, n.target, env), [value]
         return self.call(callee, args, n.line)
 
     def eval_Import(self, n, env):
@@ -695,11 +731,11 @@ class Interpreter:
         return fn
 
     def eval_Return(self, n, env):
-        raise _ReturnSignal(self.eval(n.value, env))
+        raise _ReturnSignal(_DISPATCH[n.value.__class__](self, n.value, env))
 
     def eval_Call(self, n, env):
-        callee = self.eval(n.callee, env)
-        args = [self.eval(a, env) for a in n.args]
+        callee = _DISPATCH[n.callee.__class__](self, n.callee, env)
+        args = [_DISPATCH[a.__class__](self, a, env) for a in n.args]
         return self.call(callee, args, n.line)
 
     def call(self, callee, args, line):
@@ -709,6 +745,9 @@ class Interpreter:
             raise KilnRuntimeError.at(line, f"stack overflow: more than {MAX_DEPTH} nested calls"
                                             f" (runaway recursion in {callee.name}?)")
         self.depth += 1
+        prof = self.profiler
+        if prof is not None:
+            prof.enter(callee)
         try:
             return callee(*args)
         except KilnError as e:
@@ -725,6 +764,32 @@ class Interpreter:
             raise
         finally:
             self.depth -= 1
+            if prof is not None:
+                prof.leave()
+
+
+def _iterable(who, xs):
+    """What `for x in xs` would visit: list items, string characters, map keys."""
+    if isinstance(xs, (list, str, dict)):
+        return xs
+    raise KilnRuntimeError(f"{who}() expects a list, string or map, got {type_name(xs)}")
+
+
+_NUM_OPS = {
+    "+": operator.add, "-": operator.sub, "*": operator.mul,
+    "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+    "==": operator.eq, "!=": operator.ne,
+}   # "/" and "%" need zero checks and int-preserving division, so they take the slow path
+
+
+def _dispatch_table():
+    table = {}
+    for name in dir(A):
+        cls = getattr(A, name)
+        method = getattr(Interpreter, "eval_" + name, None)
+        if isinstance(cls, type) and method is not None:
+            table[cls] = method
+    return table
 
 
 def _builtin_type_error(b, args, e):
@@ -779,3 +844,6 @@ def run(src):
     interp = Interpreter()
     value = interp.run(src)
     return value, interp.output
+
+
+_DISPATCH = _dispatch_table()
