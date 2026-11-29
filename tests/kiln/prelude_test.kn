@@ -1,0 +1,72 @@
+# The prelude, tested in Kiln itself. Run: python -m kiln test
+
+let double = fn(x) -> x * 2
+let even = fn(x) -> x % 2 == 0
+
+test("map / filter / reduce", fn() {
+  assert_eq([1, 2, 3] |> map(double), [2, 4, 6])
+  assert_eq(range(10) |> filter(even), [0, 2, 4, 6, 8])
+  assert_eq([1, 2, 3, 4] |> reduce(fn(a, b) -> a * b, 1), 24)
+  assert_eq([] |> map(double), [])
+})
+
+test("each returns its input and runs in order", fn() {
+  let seen = []
+  assert_eq([3, 1] |> each(fn(x) -> push(seen, x)), [3, 1])
+  assert_eq(seen, [3, 1])
+})
+
+test("sum / count / min / max", fn() {
+  assert_eq(sum([]), 0)
+  assert_eq(sum([1, 2.5]), 3.5)
+  assert_eq(count(range(10), even), 5)
+  assert_eq([min([3, -1, 2]), max([3, -1, 2])], [-1, 3])
+  assert_eq(min([]), nil)
+})
+
+test("find / any / all / contains", fn() {
+  assert_eq(find([1, 4, 9], fn(x) -> x > 3), 4)
+  assert_eq(find([1], fn(x) -> x > 3), nil)
+  assert(any([1, 2], even))
+  assert(not all([1, 2], even))
+  assert(all([], even), "all() of nothing is true")
+  assert(contains([1, "a"], "a"))
+  assert(not contains([1], "1"), "contains uses typed equality")
+})
+
+test("reverse / take / drop", fn() {
+  assert_eq(reverse([1, 2, 3]), [3, 2, 1])
+  assert_eq(take([1, 2, 3], 2), [1, 2])
+  assert_eq(take([1], 5), [1])
+  assert_eq(drop([1, 2, 3], 2), [3])
+  assert_eq(drop([1], 5), [])
+})
+
+test("enumerate / zip / join", fn() {
+  assert_eq(enumerate(["a", "b"]), [[0, "a"], [1, "b"]])
+  assert_eq(zip([1, 2, 3], ["x", "y"]), [[1, "x"], [2, "y"]])
+  assert_eq(join(["a", "b", "c"], "-"), "a-b-c")
+  assert_eq(join([], ","), "")
+})
+
+test("maps: from_entries / group_by / tally / map_values", fn() {
+  let m = %{a: 1, b: 2}
+  assert_eq(from_entries(entries(m)), m)
+  assert_eq(group_by([1, 2, 3, 4], even), %{[false]: [1, 3], [true]: [2, 4]})
+  assert_eq(tally("aab"), %{a: 2, b: 1})
+  assert_eq(map_values(m, double), %{a: 2, b: 4})
+})
+
+test("flat_map / uniq", fn() {
+  assert_eq([1, 2] |> flat_map(fn(x) -> [x, x * 10]), [1, 10, 2, 20])
+  assert_eq(uniq([3, 1, 3, 2, 1]), [3, 1, 2])
+})
+
+test("text helpers", fn() {
+  assert_eq(lines("a\nb"), ["a", "b"])
+  assert_eq(chars("hi"), ["h", "i"])
+  assert(contains_text("kiln", "il"))
+  assert_eq(pad_left(7, 3), "  7")
+  assert_eq(pad_right("ab", 4), "ab  ")
+  assert_eq(pad_left("long", 2), "long")
+})

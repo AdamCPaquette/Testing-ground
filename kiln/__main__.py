@@ -2,6 +2,7 @@
 
     python -m kiln file.kn      run a file
     python -m kiln -e 'code'    run a snippet
+    python -m kiln test [paths] run *_test.kn files (default: tests/)
     python -m kiln              start a REPL
 """
 import sys
@@ -24,6 +25,9 @@ def _run(interp, src, name):
 
 
 def main(argv):
+    if len(argv) > 1 and argv[1] == "test":
+        from .testing import main as run_tests
+        return run_tests(argv[2:])
     interp = Interpreter(out=_Echo())
     if len(argv) > 2 and argv[1] == "-e":
         return _run(interp, argv[2], "<-e>")

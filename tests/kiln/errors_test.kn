@@ -1,0 +1,60 @@
+# error / try / assert, tested in Kiln.
+
+test("try wraps success and failure", fn() {
+  assert_eq(try(fn() -> 41 + 1), %{ok: 42})
+  let r = try(fn() -> 1 / 0)
+  assert_eq(r.err, "division by zero")
+  assert_eq(r.line, 5)
+})
+
+test("try passes extra arguments through", fn() {
+  assert_eq(try(fn(a, b) -> a - b, 10, 3).ok, 7)
+})
+
+test("error can raise any value, and match can take it apart", fn() {
+  let check = fn(age) {
+    if type(age) != "number" { error(%{code: "type", got: type(age)}) }
+    if age < 0 { error("negative age {age}") }
+    age
+  }
+  let describe = fn(input) -> match try(check, input) {
+    %{ok: n} -> "ok {n}"
+    %{value: %{code: "type", got}} -> "wanted a number, got {got}"
+    %{err} -> "failed: {err}"
+  }
+  assert_eq(describe(30), "ok 30")
+  assert_eq(describe("x"), "wanted a number, got string")
+  assert_eq(describe(-2), "failed: negative age -2")
+})
+
+test("caught errors remember the Kiln call stack", fn() {
+  let inner = fn() -> error("deep")
+  let outer = fn() -> inner()
+  assert_eq(try(outer).trace, ["inner", "outer"])
+})
+
+test("try is nestable and leaves the interpreter usable", fn() {
+  let r = try(fn() -> try(fn() -> error("in")).err + "!")
+  assert_eq(r, %{ok: "in!"})
+  let runaway = fn(n) -> runaway(n + 1)
+  assert(contains_text(try(runaway, 0).err, "stack overflow"))
+  assert_eq(1 + 1, 2)
+})
+
+test("assert and assert_eq produce helpful messages", fn() {
+  assert_eq(try(fn() -> assert(false)).err, "assertion failed")
+  assert_eq(try(fn() -> assert(nil, "custom")).err, "custom")
+  assert_eq(try(fn() -> assert_eq([1], [2], "lists")).err, "lists: expected [2], got [1]")
+})
+
+test("return, break and continue pass through try untouched", fn() {
+  let first_even = fn(xs) {
+    for x in xs {
+      match try(fn() -> if x % 2 == 0 { error("found") }) {
+        %{err: "found"} -> { return x }
+        _ -> nil
+      }
+    }
+  }
+  assert_eq(first_even([1, 3, 4, 5]), 4)
+})

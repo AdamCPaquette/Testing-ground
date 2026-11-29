@@ -10,6 +10,7 @@ each turn accepts what is already there and builds on it. See
 ```
 python -m kiln examples/hello.kn   # run a file (see examples/ for more)
 python -m kiln -e 'print(1 + 1)'   # run a snippet
+python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
 python -m kiln                     # REPL
 python -m unittest discover -s tests
 ```
@@ -69,7 +70,8 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 - Destructuring in `let`, `for`, and function parameters:
   `let [a, b] = pair`, `let [head, ...tail] = xs`, `let %{name, age: years} = p`,
   `for [i, x] in enumerate(xs)`, `fn(%{w, h}) -> w * h`. `_` ignores a slot.
-  List patterns check length; map patterns bind missing keys to `nil`.
+  List patterns check length; map patterns require the keys they name
+  (`m.missing` is still `nil`, but `let %{missing} = m` is an error).
 - Patterns may contain literals (`0`, `-1.5`, `"quit"`, `true`, `nil`), which
   match an `==` value. So `let [0, x] = pair` is a checked destructure.
 - `match subject { pattern -> expr ... }` tries arms in order and evaluates
@@ -102,6 +104,28 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
 
+## Errors as values, and tests in Kiln
+
+```kiln
+let check = fn(age) {
+  if type(age) != "number" { error(%{code: "type", got: type(age)}) }   # raise any value
+  if age < 0 { error("negative age {age}") }
+  age
+}
+match try(check, "x") {                 # try(f, args...) never raises
+  %{ok: n} -> "ok {n}"
+  %{value: %{code: "type", got}} -> "wanted a number, got {got}"
+  %{err, line} -> "failed on line {line}: {err}"
+}
+```
+
+`try` returns `%{ok: v}` or `%{err, value, line, file, trace}`. `assert(c, msg?)`
+and `assert_eq(actual, expected, label?)` raise readable errors. `test(name, fn)`
+registers a test, and `python -m kiln test [paths]` runs every `*_test.kn`
+file and shows failures with source snippets, plus any output the failing
+test printed. The prelude's own tests live in `tests/kiln/`, and the Python
+suite runs them too.
+
 ## Errors
 
 Errors quote the source, point at the spot, and show the Kiln call stack
@@ -133,4 +157,5 @@ match: `undefined name 'totl' (did you mean 'total'?)`.
 | `kiln/interpreter.py` | tree-walking evaluator, environments, builtins |
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
+| `kiln/testing.py` | the `kiln test` runner |
 | `kiln/__main__.py` | CLI and REPL |

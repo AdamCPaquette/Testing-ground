@@ -105,7 +105,10 @@ class TestDestructuring(unittest.TestCase):
     def test_let_map(self):
         src = 'let %{name, info: %{age: years}} = %{name: "ada", info: %{age: 36}}; [name, years]'
         self.assertEqual(val(src), ["ada", 36])
-        self.assertIsNone(val("let %{gone} = %{}; gone"))
+        # Since turn 7 a pattern's keys must be present (so `match` can tell maps apart).
+        with self.assertRaisesRegex(KilnRuntimeError, "map has no key \"gone\""):
+            val("let %{gone} = %{}")
+        self.assertIsNone(val("let %{a} = %{a: nil}; a"))
 
     def test_for_destructuring(self):
         src = 'let out = []; for [i, c] in enumerate("ab") { push(out, str(i) + c) }; out'

@@ -59,8 +59,12 @@ class TestMatch(unittest.TestCase):
         """
         self.assertEqual(val(src), [12, 12, "unknown blob"])
 
-    def test_missing_key_is_nil_so_literal_fails(self):
-        self.assertEqual(val('match %{a: 1} { %{b: 2} -> "b", %{b: nil} -> "no b" }'), "no b")
+    def test_map_pattern_requires_its_keys(self):
+        # Turn 7: a key named in a pattern must be present, so %{b: nil} means
+        # "b is there and is nil", and %{ok: v} no longer matches every map.
+        self.assertEqual(val('match %{a: 1} { %{b: _} -> "has b", _ -> "no b" }'), "no b")
+        self.assertEqual(val('match %{b: nil} { %{b: nil} -> "nil b", _ -> "other" }'), "nil b")
+        self.assertEqual(val('match %{err: "x"} { %{ok: v} -> v, %{err} -> err }'), "x")
 
     def test_guards(self):
         src = """

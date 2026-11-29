@@ -181,7 +181,7 @@ def _destructure(pattern, value, out):
     Returns None on success, or a message saying why it didn't match. This is
     the single pattern walker: `bind` raises on a mismatch, `try_bind` doesn't.
     Patterns: a name (str), A.PLit, A.PList([..], rest), or A.PMap([(key, pat)]).
-    `_` binds nothing. Missing map keys bind nil, mirroring `m.missing`.
+    `_` binds nothing. Keys named in a map pattern must be present.
     """
     if isinstance(pattern, str):
         if pattern != "_":
@@ -209,7 +209,11 @@ def _destructure(pattern, value, out):
         if not isinstance(value, dict):
             return f"cannot destructure {type_name(value)} {repr_(value)} as a map"
         for key, p in pattern.entries:
-            err = _destructure(p, value.get(key), out)
+            # A key named in a pattern must be present (turn 7). Otherwise
+            # %{ok: v} would match every map and `match` couldn't tell maps apart.
+            if key not in value:
+                return f"map has no key {repr_(key)}"
+            err = _destructure(p, value[key], out)
             if err:
                 return err
         return None
@@ -239,6 +243,7 @@ def bind(pattern, value, env, line=0):
 class Interpreter:
     def __init__(self, out=None):
         self.depth = 0
+        self.tests = []      # (name, fn) registered by test(); see kiln.testing
         self.output = [] if out is None else out
         # Builtins and the Kiln-written prelude live in an outer scope, so a
         # user's top-level `let map = ...` shadows rather than clobbers them.
@@ -346,7 +351,39 @@ class Interpreter:
         def text(name, f):
             return lambda s, *a: f(need("string", name, s, *a), *a)
 
+        # -- errors as values, and tests (turn 7) ----------------------------
+        def error(value):
+            msg = value if isinstance(value, str) else repr_(value)
+            e = KilnRuntimeError(msg)
+            e.value = value              # any Kiln value can be raised
+            raise e
+
+        def try_(f, *args):
+            try:
+                return {"ok": self.call(f, list(args), None)}
+            except KilnRuntimeError as e:
+                return error_value(e)
+
+        def assert_(cond, msg="assertion failed"):
+            if not truthy(cond):
+                error(msg)
+            return True
+
+        def assert_eq(actual, expected, label=None):
+            if not _eq(actual, expected):
+                what = f"{label}: " if label is not None else ""
+                error(f"{what}expected {repr_(expected)}, got {repr_(actual)}")
+            return True
+
+        def test(name, f):
+            if not isinstance(f, (Function, Builtin)):
+                raise KilnRuntimeError(f"test(): expected a function, got {type_name(f)}")
+            self.tests.append((show(name), f))
+            return None
+
         builtins = {
+            "error": error, "try": try_, "assert": assert_, "assert_eq": assert_eq,
+            "test": test,
             # strings
             "split": split, "num": num,
             "upper": text("upper", str.upper), "lower": text("lower", str.lower),
@@ -611,6 +648,18 @@ class Interpreter:
             raise
         finally:
             self.depth -= 1
+
+
+def error_value(e):
+    """A caught KilnRuntimeError as a Kiln map, for try() and the test runner."""
+    pos = e.pos
+    return {
+        "err": e.msg,
+        "value": getattr(e, "value", e.msg),
+        "line": int(pos) if pos else None,
+        "file": getattr(pos, "file", None),
+        "trace": [f.name for f in e.trace],
+    }
 
 
 def _sort_key(v, who):
