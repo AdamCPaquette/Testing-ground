@@ -80,6 +80,13 @@ class TestFiles(unittest.TestCase):
                          [True, False, True, False])
         self.assertEqual(self.run_kiln('list_dir("DIR")'), ["a.kn", "b.kn", "sub"])
 
+    def test_make_dir_makes_parents_and_accepts_existing(self):
+        self.assertIsNone(self.run_kiln('make_dir("DIR/x/y"); make_dir("DIR/x/y")'))
+        self.assertTrue(os.path.isdir(self.path("x/y")))
+        open(self.path("f"), "w").close()
+        with self.assertRaisesRegex(KilnRuntimeError, 'make_dir\\(\\): cannot make ".*f/g"'):
+            self.run_kiln('make_dir("DIR/f/g")')
+
     def test_errors_are_kiln_errors(self):
         with self.assertRaisesRegex(KilnRuntimeError, 'read_file\\(\\): cannot read ".*nope": No such file'):
             self.run_kiln('read_file("DIR/nope")')

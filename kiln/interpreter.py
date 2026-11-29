@@ -999,7 +999,7 @@ def _incomplete(e, src):
 # What a sandboxed context can be granted (turn 18). Each group names the
 # builtins it unlocks; "import" is the `import` syntax.
 CAPABILITIES = {
-    "files": ("read_file", "write_file", "append_file", "exists", "is_dir", "list_dir"),
+    "files": ("read_file", "write_file", "append_file", "exists", "is_dir", "list_dir", "make_dir"),
     "stdio": ("read_line", "read_stdin", "eprint"),
     "process": ("exit", "args"),
     "clock": ("now",),

@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `builtins` | 61 | 61 |
+| `builtins` | 62 | 62 |
 | `prelude` | 29 | 29 |
 | `json` | 3 | 3 |
 | `random` | 8 | 8 |
@@ -422,6 +422,10 @@ read_file("notes.txt")      # "one\ntwo\n"
 
 Whether a path exists, whether it's a directory, and a directory's entries
 (sorted names, without the path).
+
+#### `make_dir(path)`
+
+Make a directory, and any missing parents. One that exists already is fine.
 
 
 ## The prelude
@@ -1189,11 +1193,14 @@ draw.show(draw.sheet_of("┌┐\n└┘"))   # -> "┌┐\n└┘"
 A sheet as an SVG image. Line characters are drawn as strokes, not with a
 font, so boxes join exactly at any size: each arm of a character is a
 stroke from the cell's centre to its edge, light thin, heavy thick and
-double as two parallel strokes. Dashed lines are dashed strokes, and every
-other character is monospace text in its cell. Colours follow the
-viewer's light or dark mode. Cells are 10 x 20 units.
+double as two parallel strokes. Dashed lines are dashed strokes, braille
+characters (canvases, plots) are round dots, block characters (spark, bars)
+are filled rectangles, and every other character is monospace text in its
+cell. Colours follow the viewer's light or dark mode. Cells are 10 x 20
+units.
 ```kiln
 contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
+contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
 ```
 
 #### `draw.show(s)`

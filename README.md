@@ -278,6 +278,7 @@ let name = read_line("name? ")              # nil at end of input
 | `exit(code?)` | stop with that status. `try` doesn't catch it. |
 | `read_file(path)` / `write_file(path, text)` / `append_file(path, text)` | UTF-8 text files |
 | `exists(path)` / `is_dir(path)` / `list_dir(path?)` | the filesystem (`list_dir` is sorted) |
+| `make_dir(path)` | make a directory and any missing parents |
 
 Paths are relative to the current directory. A failed read or write is an
 ordinary Kiln error (`read_file(): cannot read "x": No such file or directory`),
@@ -300,6 +301,14 @@ output path. `--safe` runs the cells in a sandbox (see below) that may only
 `import`, with a step budget per cell. The tool is a Kiln program (`kiln/notebook.kn`) built on
 `context`, `eval`, `try` and **`capture(f, ...args)`**, which runs `f` with
 `print` collected and returns `%{value, output}`.
+
+**Figures:** a cell whose value is an SVG image (a string starting `<svg`,
+as `draw.svg` makes) is shown as a picture. It is written beside the
+Markdown in a directory named after it (`docs/gallery.md`'s go in
+`docs/gallery/`, named by cell number and title, like `14-pictures.svg`) and
+embedded with a relative link. `--check` compares the figures too, and
+reports any `.svg` in that directory that no cell makes any more. Figures
+are written by the tool, not the cell, so they work under `--safe`.
 
 **[`docs/tour.md`](docs/tour.md) is a tour of the language** rendered this
 way from `docs/tour.kn`, and a test keeps it in sync with what the code
@@ -399,7 +408,7 @@ default**. It only gets the capability groups in `allow`:
 
 | group | unlocks |
 | --- | --- |
-| `files` | `read_file write_file append_file exists is_dir list_dir` |
+| `files` | `read_file write_file append_file exists is_dir list_dir make_dir` |
 | `stdio` | `read_line read_stdin eprint` |
 | `process` | `exit args` |
 | `clock` | `now` |
@@ -494,7 +503,9 @@ Standard modules (written in Kiln):
     characters are drawn as strokes built from their arms, not with a font,
     so boxes join exactly at any size. Light lines are thin, heavy ones
     thick, and double lines are two strokes that close their corners. Light
-    lines meet double ones at the outer stroke. Everything else is
+    lines meet double ones at the outer stroke. Braille characters are round
+    dots, so canvases and plots come out as dot drawings, and block
+    characters (`spark`, `bars`) are filled rectangles. Everything else is
     monospace text, and the colours follow light and dark mode.
     `docs/pictures.kn` draws the pictures in `docs/pictures/` (a test keeps
     them current):
@@ -740,7 +751,7 @@ unchanged.
 | `kiln/doc.kn` → `docs/api.md` | `kiln doc`, the API reference generator and doctest runner, written in Kiln |
 | `docs/adventure.md` | the adventure engine's reference, from `examples/adventure/engine.kn` |
 | `docs/tour.kn` → `docs/tour.md` | the language tour, as a notebook |
-| `docs/gallery.kn` → `docs/gallery.md` | text graphics with `draw`, as a notebook |
+| `docs/gallery.kn` → `docs/gallery.md` | text graphics with `draw`, as a notebook (figures in `docs/gallery/`) |
 | `docs/pictures.kn` → `docs/pictures/*.svg` | the maps and diagrams as SVG, via `draw.svg` |
 | `kiln/__main__.py` | CLI and REPL |
 | `bench/run.py` | micro-benchmarks |

@@ -261,3 +261,36 @@ test("svg: dashes, text and escaping", fn() {
   assert(not contains_text(blank, "<path") and not contains_text(blank, "<text"), blank)
   assert(contains_text(draw.svg(draw.sheet_of("&\"")), ">&amp;</text><text x=\"15\" y=\"15\">&quot;</text>"))
 })
+
+# Turn 40: braille and block characters as dots and rectangles.
+let class_path = fn(svg, cls) {
+  let tag = find(lines(svg), fn(l) -> starts_with(l, "<path class=\"{cls}\""))
+  if tag == nil { nil } else { slice(split(tag, "d=\"")[1], 0, -3) }
+}
+
+test("svg: braille dots sit on a 2 x 4 grid in their cell", fn() {
+  # ⠁ is the top-left dot, ⢀ the bottom-right; the second cell is 10 across.
+  assert_eq(class_path(draw.svg(draw.sheet_of("⠁⢀")), "dt"), "M3 4h0M17 16h0")
+  let full = class_path(draw.svg(draw.sheet_of("⣿")), "dt")
+  assert_eq(len(split(full, "M")) - 1, 8)
+  # A blank braille cell draws nothing, and braille is never text.
+  let blank = draw.svg(draw.sheet_of("⠀"))
+  assert(not contains_text(blank, "<path") and not contains_text(blank, "<text"), blank)
+})
+
+test("svg: block characters fill from the bottom or the left", fn() {
+  assert_eq(class_path(draw.svg(draw.sheet_of("▁█▏▌")), "bk"),
+            "M0 18h10v2h-10zM10 0h10v20h-10zM20 0h1v20h-1zM30 0h5v20h-5z")
+})
+
+test("svg: every braille pattern a canvas makes becomes dots, matching its bits", fn() {
+  let c = draw.canvas(4, 2)
+  draw.circle(c, 3, 3, 3)
+  let text = draw.render(c)
+  let dots = class_path(draw.svg(draw.sheet_of(text)), "dt")
+  let set = sum(map(chars(text), fn(ch) -> if ch == "\n" { 0 } else {
+    let bits = ord(ch) - 10240
+    count(range(8), fn(b) -> (bits // (2 ** b)) % 2 == 1)
+  }))
+  assert_eq(len(split(dots, "M")) - 1, set)
+})

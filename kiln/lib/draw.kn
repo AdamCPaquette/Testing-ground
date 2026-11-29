@@ -586,21 +586,43 @@ let _DASHED = %{["╌"]: "h", ["┄"]: "h", ["┈"]: "h", ["╎"]: "v", ["┆"]:
 let _XML = %{["&"]: "&amp;", ["<"]: "&lt;", [">"]: "&gt;", ["\""]: "&quot;"}
 let _xml = fn(t) -> join(map(chars(t), fn(c) -> _XML[c] or c), "")
 
+# Braille dot positions as [column, row, bit].
+let _BRAILLE_DOTS = [[0, 0, 1], [0, 1, 2], [0, 2, 4], [1, 0, 8], [1, 1, 16], [1, 2, 32], [0, 3, 64], [1, 3, 128]]
+
 # A sheet as an SVG image. Line characters are drawn as strokes, not with a
 # font, so boxes join exactly at any size: each arm of a character is a
 # stroke from the cell's centre to its edge, light thin, heavy thick and
-# double as two parallel strokes. Dashed lines are dashed strokes, and every
-# other character is monospace text in its cell. Colours follow the
-# viewer's light or dark mode. Cells are 10 x 20 units.
+# double as two parallel strokes. Dashed lines are dashed strokes, braille
+# characters (canvases, plots) are round dots, block characters (spark, bars)
+# are filled rectangles, and every other character is monospace text in its
+# cell. Colours follow the viewer's light or dark mode. Cells are 10 x 20
+# units.
 #   contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
+#   contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
 let svg = fn(s) {
   let [cw, ch] = [10, 20]
-  let paths = %{["1"]: [], ["2"]: [], ["3"]: [], dash: []}
+  let paths = %{["1"]: [], ["2"]: [], ["3"]: [], dash: [], dots: [], blocks: []}
   let texts = []
   for y in range(s.rows) {
     for x in range(s.cols) {
       let c = s.cells[y][x]
       let [mx, my] = [x * cw + cw // 2, y * ch + ch // 2]
+      let code = ord(c)
+      # Braille and block characters are drawn too, as dots and rectangles,
+      # so canvases, plots, sparklines and bars come out crisp.
+      if code >= 10240 and code < 10496 {
+        let bits = code - 10240
+        for [dx, dy, bit] in _BRAILLE_DOTS {
+          if (bits // bit) % 2 == 1 { push(paths.dots, "M{x * cw + 3 + dx * 4} {y * ch + 4 + dy * 4}h0") }
+        }
+        continue
+      }
+      if code >= 9601 and code <= 9615 {
+        # ▁..█ fill from the bottom in eighths; ▉..▏ fill from the left.
+        let [bw, bh] = if code <= 9608 { [cw, ch * (code - 9600) // 8] } else { [cw * (9616 - code) // 8, ch] }
+        push(paths.blocks, "M{x * cw} {y * ch + ch - bh}h{bw}v{bh}h{-bw}z")
+        continue
+      }
       match [arms(c), _DASHED[c]] {
         [nil, "h"] -> push(paths.dash, "M{x * cw} {my}h{cw}")
         [nil, "v"] -> push(paths.dash, "M{mx} {y * ch}v{ch}")
@@ -645,11 +667,14 @@ let svg = fn(s) {
   join([
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {s.cols * cw} {s.rows * ch}\" width=\"{s.cols * cw}\" height=\"{s.rows * ch}\">",
     "<style>.ln\{fill:none;stroke:#1f2328;stroke-linecap:square\}.tx\{fill:#1f2328;font:15px ui-monospace,Menlo,Consolas,monospace;text-anchor:middle\}" +
-      "@media (prefers-color-scheme:dark)\{.ln\{stroke:#e6edf3\}.tx\{fill:#e6edf3\}\}</style>",
+      ".dt\{fill:none;stroke:#1f2328;stroke-width:2.6;stroke-linecap:round\}.bk\{fill:#1f2328\}" +
+      "@media (prefers-color-scheme:dark)\{.ln,.dt\{stroke:#e6edf3\}.tx,.bk\{fill:#e6edf3\}\}</style>",
     stroke(paths["1"], "1.5", ""),
     stroke(paths["2"], "3", ""),
     stroke(paths["3"], "1.2", ""),
     stroke(paths.dash, "1.5", " stroke-dasharray=\"3 3\""),
+    if len(paths.dots) == 0 { "" } else { "<path class=\"dt\" d=\"{join(paths.dots, "")}\"/>" },
+    if len(paths.blocks) == 0 { "" } else { "<path class=\"bk\" d=\"{join(paths.blocks, "")}\"/>" },
     text,
     "</svg>",
   ] |> filter(fn(p) -> p != ""), "\n") + "\n"

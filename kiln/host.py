@@ -100,6 +100,15 @@ def builtins(host, need, show, KilnRuntimeError, charge=lambda n, what: None):
         except OSError as e:
             raise KilnRuntimeError(f"list_dir(): cannot list {show_path(path)}: {e.strerror or e}") from None
 
+    def make_dir(path):
+        # Turn 40: with any missing parents; an existing directory is fine.
+        need("string", "make_dir", path)
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError as e:
+            raise KilnRuntimeError(f"make_dir(): cannot make {show_path(path)}: {e.strerror or e}") from None
+        return None
+
     def is_dir(path):
         return os.path.isdir(need("string", "is_dir", path))
 
@@ -128,6 +137,7 @@ def builtins(host, need, show, KilnRuntimeError, charge=lambda n, what: None):
         "exists": exists,
         "is_dir": is_dir,
         "list_dir": list_dir,
+        "make_dir": make_dir,
         "eprint": eprint,
         "exit": exit_,
     }

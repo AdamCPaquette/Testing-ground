@@ -372,3 +372,24 @@ print(draw.scatter(map(enumerate(pos), fn([i, p]) -> [i, p]), 50, 6))
 ⣀⢀⠀⢠⠞⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ⠿⡾⢦⠟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ```
+
+## Pictures
+
+`draw.svg` turns a text sheet into an SVG image: line characters become
+strokes that join exactly, braille becomes round dots, block characters
+become filled bars, and everything else stays text. A notebook cell whose
+value is an SVG is shown as a picture, saved beside this file in
+`docs/gallery/`. Here are the random walk's sparkline and plot, and the
+Keeper's Light map, as one image.
+
+```kiln
+let picture = join([
+  draw.spark(map(filter(range(1001), fn(i) -> i % 20 == 0), fn(i) -> pos[i])),
+  draw.scatter(map(enumerate(pos), fn([i, p]) -> [i, p]), 50, 6),
+  "",
+  engine.world_map(lighthouse.world),
+], "\n")
+draw.svg(draw.sheet_of(picture))
+```
+
+![Pictures](gallery/14-pictures.svg)

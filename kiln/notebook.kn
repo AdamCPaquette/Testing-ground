@@ -16,6 +16,13 @@
 # with blank lines up to where it starts. Each cell gets its own source name
 # (`tour.kn#cell3`), so errors in functions defined by earlier cells still
 # quote the right text.
+#
+# Figures: a cell whose value is an SVG image (a string starting `<svg`, such
+# as draw.svg makes) is shown as a picture, not as a string. The image is
+# written beside the Markdown, in a directory named after it (gallery.md's
+# go in gallery/, named by cell number and title), and embedded with a
+# relative link. --check compares the figures too, and reports any .svg in
+# that directory that no cell makes any more.
 
 let USAGE = "usage: python -m kiln notebook [--safe] <file.kn> [-o out.md | --check]"
 
@@ -41,6 +48,41 @@ let options = fn(argv) {
 }
 
 let _blank = fn(line) -> trim(line) == ""
+
+# "docs/gallery.md" -> %{dir: "docs/gallery/", link: "gallery/"}: where the
+# figures go on disk, and how the Markdown file refers to them.
+let figure_dir = fn(out) {
+  let parts = split(out, "/")
+  let stem = parts[-1]
+  if ends_with(stem, ".md") { stem = slice(stem, 0, -3) }
+  let link = stem + "/"
+  %{dir: join([...slice(parts, 0, -1), ""], "/") + link, link}
+}
+
+# "Maps as SVG!" -> "maps-as-svg"
+let slug = fn(title) {
+  let words = []
+  let word = ""
+  for c in chars(lower(title)) {
+    if (c >= "a" and c <= "z") or (c >= "0" and c <= "9") {
+      word = word + c
+    } else if word != "" {
+      push(words, word)
+      word = ""
+    }
+  }
+  if word != "" { push(words, word) }
+  join(words, "-")
+}
+
+# Cell n's figure file: "07-maps-as-svg.svg", or "07.svg" untitled.
+let figure_name = fn(n, title) {
+  let num = if n < 10 { "0{n}" } else { str(n) }
+  let s = if title == nil { "" } else { slug(title) }
+  if s == "" { "{num}.svg" } else { "{num}-{s}.svg" }
+}
+
+let is_svg = fn(v) -> type(v) == "string" and starts_with(v, "<svg")
 
 # -> [%{title, start, lines}], where start is the 0-based file line of lines[0].
 let split_cells = fn(text) {
@@ -87,11 +129,13 @@ let ends_with_let = fn(code) {
   len(starts) > 0 and starts_with(starts[-1], "let ")
 }
 
-# Run every cell; -> %{markdown, cells, errors}
-let render = fn(path, text, safe) {
+# Run every cell; -> %{markdown, cells, errors, figures: [[name, svg]]}.
+# Figures are linked as link + name.
+let render = fn(path, text, safe, link) {
   let ctx = if safe { context(SAFE) } else { context() }
   let parts = []
   let errors = 0
+  let figures = []
   let cells = split_cells(text)
   for [n, cell] in enumerate(cells) {
     let %{prose, code, code_start} = parse_cell(cell)
@@ -103,9 +147,15 @@ let render = fn(path, text, safe) {
       let padded = repeat("\n", code_start) + src
       let %{value: result, output} = capture(fn() -> try(eval, ctx, padded, "{path}#cell{n + 1}"))
       let shown = output
+      let figure = nil
       match result {
         %{ok: nil} -> nil
         %{ok: _} if ends_with_let(code) -> nil
+        %{ok: v} if is_svg(v) -> {
+          let name = figure_name(n + 1, cell.title)
+          push(figures, [name, v])
+          figure = "![{cell.title or "cell {n + 1}"}]({link}{name})"
+        }
         %{ok: v} -> { shown = [...shown, "=> {repr(v)}"] }
         %{report} -> {
           errors = errors + 1
@@ -113,9 +163,10 @@ let render = fn(path, text, safe) {
         }
       }
       if len(shown) > 0 { push(parts, fence("text", join(shown, "\n"))) }
+      if figure != nil { push(parts, figure) }
     }
   }
-  %{markdown: join(parts, "\n\n") + "\n", cells: len(cells), errors}
+  %{markdown: join(parts, "\n\n") + "\n", cells: len(cells), errors, figures}
 }
 
 let main = fn(argv) {
@@ -127,17 +178,38 @@ let main = fn(argv) {
       exit(1)
     }
   }
-  let %{markdown, cells, errors} = render(opts.src, text, opts.safe)
-  let summary = "{cells} cell{if cells == 1 { "" } else { "s" }}, {errors} error{if errors == 1 { "" } else { "s" }}"
+  let figs = figure_dir(opts.out)
+  let %{markdown, cells, errors, figures} = render(opts.src, text, opts.safe, figs.link)
+  let plural = fn(k, what) -> "{k} {what}{if k == 1 { "" } else { "s" }}"
+  let summary = join([
+    plural(cells, "cell"),
+    plural(errors, "error"),
+    ...if len(figures) > 0 { [plural(len(figures), "figure")] } else { [] },
+  ], ", ")
+  let read = fn(p) -> match try(read_file, p) { %{ok: t} -> t, _ -> nil }
   if opts.check {
-    let current = match try(read_file, opts.out) { %{ok: t} -> t, _ -> nil }
-    if current != markdown {
-      eprint("notebook: {opts.out} is out of date with {opts.src} (re-run without --check)")
+    let stale = []
+    if read(opts.out) != markdown { push(stale, opts.out) }
+    for [name, svg] in figures {
+      if read(figs.dir + name) != svg { push(stale, figs.dir + name) }
+    }
+    if len(stale) > 0 {
+      eprint("notebook: out of date with {opts.src}: {join(stale, ", ")} (re-run without --check)")
+      exit(1)
+    }
+    let made = map(figures, fn([name, _]) -> name)
+    let extra = if is_dir(figs.dir) {
+      list_dir(figs.dir) |> filter(fn(f) -> ends_with(f, ".svg") and not contains(made, f))
+    } else { [] }
+    if len(extra) > 0 {
+      eprint("notebook: no cell makes {join(map(extra, fn(f) -> figs.dir + f), ", ")} any more (remove it)")
       exit(1)
     }
     print("{opts.out} is up to date ({summary})")
   } else {
     write_file(opts.out, markdown)
+    if len(figures) > 0 { make_dir(figs.dir) }
+    for [name, svg] in figures { write_file(figs.dir + name, svg) }
     print("wrote {opts.out} ({summary})")
   }
   if errors > 0 { exit(1) }

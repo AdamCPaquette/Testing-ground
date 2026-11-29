@@ -42,7 +42,7 @@ class TestCapabilities(Sandbox):
     def test_each_group_is_denied_by_default(self):
         cases = {
             "read_file(\"x\")": "files", "write_file(\"x\", \"y\")": "files", "append_file(\"x\", \"y\")": "files",
-            "exists(\"x\")": "files", "is_dir(\"x\")": "files", "list_dir(\".\")": "files",
+            "exists(\"x\")": "files", "is_dir(\"x\")": "files", "list_dir(\".\")": "files", "make_dir(\"x\")": "files",
             "read_line()": "stdio", "read_stdin()": "stdio", "eprint(1)": "stdio",
             "exit(1)": "process", "args()": "process", "now()": "clock",
         }

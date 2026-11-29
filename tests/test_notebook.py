@@ -156,6 +156,71 @@ class TestNotebook(unittest.TestCase):
             self.assertEqual(check(f.read(), "kiln/notebook.kn"), [])
 
 
+class TestFigures(unittest.TestCase):
+    """Turn 40: a cell whose value is an SVG is written beside the .md and embedded."""
+
+    SRC = textwrap.dedent("""\
+        # %% Setup
+        let draw = import "draw"
+        # %% A box, drawn!
+        draw.svg(draw.sheet_of("┌┐"))
+        # %%
+        print("two")
+        "<svg/>"
+        # %%
+        "<sv not an image"
+        """)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.src = os.path.join(self.d, "nb.kn")
+        with open(self.src, "w") as f:
+            f.write(self.SRC)
+
+    def fig(self, name):
+        return os.path.join(self.d, "nb", name)
+
+    def test_figures_are_written_and_linked(self):
+        status, out, _ = cli("notebook", self.src)
+        self.assertEqual(status, 0)
+        self.assertIn("(4 cells, 0 errors, 2 figures)", out)
+        with open(os.path.join(self.d, "nb.md")) as f:
+            md = f.read()
+        self.assertIn("```\n\n![A box, drawn!](nb/02-a-box-drawn.svg)\n", md)
+        self.assertIn("```text\ntwo\n```\n\n![cell 3](nb/03.svg)\n", md)
+        self.assertIn('=> "<sv not an image"', md)
+        self.assertNotIn("=> \"<svg", md)
+        with open(self.fig("02-a-box-drawn.svg")) as f:
+            self.assertTrue(f.read().startswith("<svg xmlns="))
+        with open(self.fig("03.svg")) as f:
+            self.assertEqual(f.read(), "<svg/>")
+
+    def test_check_covers_figures_and_leftovers(self):
+        cli("notebook", self.src)
+        self.assertEqual(cli("notebook", self.src, "--check")[0], 0)
+        with open(self.fig("03.svg"), "w") as f:
+            f.write("<svg>old</svg>")
+        status, _, err = cli("notebook", self.src, "--check")
+        self.assertEqual(status, 1)
+        self.assertIn("out of date with", err)
+        self.assertIn("03.svg", err)
+        self.assertNotIn("nb.md", err)
+        cli("notebook", self.src)
+        with open(self.fig("09-gone.svg"), "w") as f:
+            f.write("<svg/>")
+        status, _, err = cli("notebook", self.src, "--check")
+        self.assertEqual(status, 1)
+        self.assertIn("09-gone.svg any more", err)
+
+    def test_figures_in_safe_mode_and_with_o(self):
+        out_md = os.path.join(self.d, "sub", "out.md")
+        os.mkdir(os.path.join(self.d, "sub"))
+        self.assertEqual(cli("notebook", "--safe", self.src, "-o", out_md)[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.d, "sub", "out", "03.svg")))
+        with open(out_md) as f:
+            self.assertIn("](out/03.svg)", f.read())
+
+
 class TestTour(unittest.TestCase):
     def test_docs_tour_is_up_to_date(self):
         cwd = os.getcwd()

@@ -289,3 +289,6 @@ let append_file = append_file  # (path, text)
 let exists = exists  # (path)
 let is_dir = is_dir  # (path)
 let list_dir = list_dir  # (path)
+
+# Make a directory, and any missing parents. One that exists already is fine.
+let make_dir = make_dir  # (path)
