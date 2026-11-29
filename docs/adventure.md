@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 33 | 33 |
+| `engine` | 34 | 34 |
 
 ## `engine`
 
@@ -155,7 +155,7 @@ lines(engine.describe_room(engine.new_game(world)))[-1]   # -> "Exits: north, ea
 
 The reply to `help`.
 
-*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, undo, save, load, and other verbs like open, light or put. Type quit to stop.".*
+*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop.".*
 
 #### `engine.FREE`
 
@@ -299,6 +299,20 @@ let telegraph = import "telegraph"
 let g = engine.new_game(telegraph.world)
 engine.step(g, "take telegram")
 engine.hint_commands(g)          # -> ["north", "take capsule"]
+```
+
+#### `engine.lost(g)`
+
+Why the game can't be won any more, or nil (turn 47). A world may say, with
+`lost: fn(g) -> reason | nil`, when a move has shut off the ending for good
+(as the tide can in The Keeper's Light); `hint` then says so plainly and
+offers `undo`, instead of a way that no longer exists.
+```kiln
+let lighthouse = import "lighthouse"
+let g = engine.new_game(lighthouse.world)
+engine.lost(g)                           # -> nil
+g.flags.tide_out = false
+starts_with(engine.lost(g), "The oil")   # -> true
 ```
 
 ### Playing

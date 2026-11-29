@@ -282,6 +282,14 @@ Hint: ... In full: Go up, north to The Sorting Room, then type `take capsule`.
   you away from the boathouse for the tinderbox as the tide turned, and
   it asked you to go back and unbar a door you no longer needed.
 
+**Lost, and where.** A world can say when the game can no longer be won,
+with `lost: fn(g) -> reason`. In The Keeper's Light that happens when the
+tide comes in with the oil still behind the barred door. `hint` then says so
+plainly and suggests `undo`. The random-openings property counts a game as
+stuck only where the world's `lost` agrees. `where <thing>` is free: it
+names the room where you last saw something and gives the way there, but it
+knows only about things you've seen.
+
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some
 of them locked. It draws each one whole, and again after a random walk with

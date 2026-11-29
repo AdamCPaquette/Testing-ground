@@ -153,4 +153,11 @@ let hints = [
     say: "Now strike a light."},
 ]
 
-let world = %{title, intro, start: "beach", rooms, items, rules, tick, hints, flags: %{tide_out: true}}
+# The one way to lose for good before the wreck (turn 47): the tide is in and
+# the oil is still behind the barred boathouse door, with you outside it.
+let lost = fn(g) -> if not flag(g, "tide_out") and not flag(g, "boathouse_open") and g.room != "boathouse"
+    and contains(g.items.boathouse, "oil") {
+  "The oil is shut in the boathouse: the tide has closed the cave, and the door is barred from the inside."
+} else { nil }
+
+let world = %{title, intro, start: "beach", rooms, items, rules, tick, hints, lost, flags: %{tide_out: true}}

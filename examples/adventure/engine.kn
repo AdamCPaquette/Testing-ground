@@ -212,7 +212,7 @@ let _apply = fn(g, verb, ids) {
 }
 
 # The reply to `help`.
-let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, undo, save, load, and other verbs like open, light or put. Type quit to stop."
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop."
 
 let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
 
@@ -237,7 +237,7 @@ let step = fn(g, line) {
   let words = _words(line)
   if words == ["undo"] { return _undo(g) }
   if g.over { return "The game is over. (Type undo to take back the last move.)" }
-  if contains(FREE, words) { return _command(g, words) }
+  if contains(FREE, words) or (len(words) > 1 and words[0] == "where") { return _command(g, words) }
   push(g.history, [trim(line), snapshot(g)])
   if len(g.history) > UNDO_DEPTH { g.history = slice(g.history, 1) }
   g.moves = g.moves + 1
@@ -257,6 +257,7 @@ let _command = fn(g, words) {
     ["look"] | ["l"] -> describe_room(g)
     ["help"] | ["?"] -> HELP
     ["hint"] | ["hints"] -> _hint(g)
+    ["where", ...thing] if len(thing) > 0 -> _where(g, thing)
     ["inventory"] | ["i"] | ["inv"] ->
       if g.inventory == [] { "You are empty-handed." } else { "You are carrying {_list_names(g, g.inventory)}." }
     ["map"] | ["m"] -> map_of(g)
@@ -749,8 +750,21 @@ let _plan = fn(g, h) {
   %{steps}
 }
 
+# Why the game can't be won any more, or nil (turn 47). A world may say, with
+# `lost: fn(g) -> reason | nil`, when a move has shut off the ending for good
+# (as the tide can in The Keeper's Light); `hint` then says so plainly and
+# offers `undo`, instead of a way that no longer exists.
+#   let lighthouse = import "lighthouse"
+#   let g = engine.new_game(lighthouse.world)
+#   engine.lost(g)                           # -> nil
+#   g.flags.tide_out = false
+#   starts_with(engine.lost(g), "The oil")   # -> true
+let lost = fn(g) -> if g.world.lost == nil or g.over { nil } else { g.world.lost(g) }
+
 let _hint = fn(g) {
   if (g.world.hints or []) == [] { return "There are no hints for this game." }
+  let why = lost(g)
+  if why != nil { return "Hint: You can't win from here. {why} Type `undo` to take moves back." }
   let h = current_hint(g)
   if h == nil { return "You've done everything the hints know about." }
   let again = g.hinted == h.say
@@ -782,6 +796,37 @@ let _hint = fn(g) {
       # The way may be shut for good: say how to go back (turn 46).
       let shut = if has(plan, "blocked") { " If the way is shut for good, `undo` can take you back." } else { "" }
       "Hint: {say} In full: {upper(slice(text, 0, 1))}{slice(text, 1)}.{shut}"
+    }
+  }
+}
+
+# `where <thing>` (turn 47): where you last saw something, and the way there.
+# It only knows about things you've seen: ones you carry, or ones lying in a
+# room you've been to. Free, like `hint`.
+#   let telegraph = import "telegraph"
+#   let g = engine.new_game(telegraph.world)
+#   engine.step(g, "n")
+#   engine.step(g, "s")
+#   engine.step(g, "where capsule")   # -> "A message capsule is in The Sorting Room: go north."
+#   engine.step(g, "where crowbar")   # -> "You haven't seen any crowbar."
+let _where = fn(g, phrase) {
+  let seen = fn(id) -> carrying(g, id) or contains(g.visited, _lying(g, id))
+  let fits = fn(id) {
+    let words = [id, ...(_item(g, id).words or [])]
+    all(phrase, fn(w) -> contains(words, w))
+  }
+  match find(keys(g.world.items), fn(id) -> fits(id) and seen(id)) {
+    nil -> "You haven't seen any {join(phrase, " ")}."
+    id if carrying(g, id) -> "You're carrying it."
+    id -> {
+      let room = _lying(g, id)
+      let name = _item(g, id).name
+      let what = "{upper(slice(name, 0, 1))}{slice(name, 1)} is in {g.world.rooms[room].name}"
+      match route(g, room) {
+        [] -> "{what}, right here."
+        nil -> "{what}, but there's no way there from here now."
+        ways -> "{what}: go {join(ways, ", ")}."
+      }
     }
   }
 }
