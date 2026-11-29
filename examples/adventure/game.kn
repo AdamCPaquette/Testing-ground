@@ -220,4 +220,6 @@ let hints = [
 
 let best = "THE END (best ending"
 
-let world = %{title, intro, best, start: "studio", rooms, items, rules, tick, state, marks, hints}
+let deadline = %{move: DAWN, what: "dawn"}
+
+let world = %{title, intro, best, deadline, start: "studio", rooms, items, rules, tick, state, marks, hints}

@@ -35,11 +35,19 @@ let each = fn(xs, f) {
 # The total of a list of numbers; 0 for an empty list.
 #   sum([1, 2, 3.5])                          # -> 6.5
 #   sum([])                                   # -> 0
-let sum = fn(xs) -> reduce(xs, fn(a, b) -> a + b, 0)
+let sum = fn(xs) {
+  let total = 0
+  for x in xs { total = total + x }
+  total
+}
 
 # How many items satisfy `pred`.
 #   count("mississippi", fn(c) -> c == "s")   # -> 4
-let count = fn(xs, pred) -> reduce(xs, fn(n, x) -> if pred(x) { n + 1 } else { n }, 0)
+let count = fn(xs, pred) {
+  let n = 0
+  for x in xs { if pred(x) { n = n + 1 } }
+  n
+}
 
 # The first item satisfying `pred`, or nil.
 #   find([4, 9, 16], fn(n) -> n > 5)          # -> 9
@@ -153,23 +161,38 @@ let tally = fn(xs) {
 
 # A map with the same keys and `f(value)` for each value.
 #   map_values(%{a: 1, b: 2}, fn(v) -> v * v)   # -> %{a: 1, b: 4}
-let map_values = fn(m, f) -> entries(m) |> map(fn([k, v]) -> [k, f(v)]) |> from_entries
+let map_values = fn(m, f) {
+  let out = %{}
+  for [k, v] in entries(m) { out[k] = f(v) }
+  out
+}
 
 # -- turn 6: more of the stdlib, in Kiln ------------------------------------
+#
+# Turn 52: sum, count, min, max and map_values are plain loops, not reduce
+# with a closure (and min/max no longer copy the list through a pattern):
+# `kiln --profile` had max at 70,000 calls in the picture tests. min/max of
+# something that isn't a list now says so, instead of "no match arm fits".
 
 # min/max of a list of numbers or of strings; nil for an empty list.
 #   min([3, 1, 2])                            # -> 1
 #   min(["pear", "fig"])                      # -> "fig"
 #   min([])                                   # -> nil
-let min = fn(xs) -> match xs {
-  [] -> nil
-  [first, ...rest] -> reduce(rest, fn(a, b) -> if b < a { b } else { a }, first)
+let min = fn(xs) {
+  if type(xs) != "list" { error("min() expects a list, got {type(xs)}") }
+  if len(xs) == 0 { return nil }
+  let best = xs[0]
+  for x in xs { if x < best { best = x } }
+  best
 }
 # The largest of a list of numbers or strings; nil for an empty list.
 #   max([3, 1, 2])                            # -> 3
-let max = fn(xs) -> match xs {
-  [] -> nil
-  [first, ...rest] -> reduce(rest, fn(a, b) -> if b > a { b } else { a }, first)
+let max = fn(xs) {
+  if type(xs) != "list" { error("max() expects a list, got {type(xs)}") }
+  if len(xs) == 0 { return nil }
+  let best = xs[0]
+  for x in xs { if x > best { best = x } }
+  best
 }
 
 # `map`, then the resulting lists joined into one.

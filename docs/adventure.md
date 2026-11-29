@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 35 | 35 |
+| `engine` | 36 | 36 |
 
 ## `engine`
 
@@ -167,13 +167,13 @@ engine.open_exit(g, %{to: "b", needs: fn(g) -> g.moves == 0})   # -> true
 
 The reply to `help`.
 
-*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop.".*
+*string "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, time, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop.".*
 
 #### `engine.FREE`
 
 Commands that don't spend a move (and so don't let the clock tick).
 
-*list of 13.*
+*list of 14.*
 
 #### `engine.step(g, line)`
 
@@ -326,6 +326,33 @@ let g = engine.new_game(lighthouse.world)
 engine.lost(g)                           # -> nil
 g.flags.tide_out = false
 starts_with(engine.lost(g), "The oil")   # -> true
+```
+
+Turn 52: a world with a `deadline` but no `lost` of its own is lost once
+even the fewest moves the rest could take (`moves_needed`) run past it.
+```kiln
+let telegraph = import "telegraph"
+let late = engine.new_game(telegraph.world)
+late.moves = 45
+starts_with(engine.lost(late), "Dawn comes at move 50")   # -> true
+```
+
+### Time
+
+#### `engine.moves_needed(g)`
+
+A world may say when time runs out, with `deadline: %{move, what}`: the last
+move on which the game can still be won, and what happens then ("dawn").
+`moves_needed(g)` is a lower bound on the moves the rest of the game takes:
+the world's own `moves_needed`, if it has one, or else one worked out from
+its hints. Every hint not yet done needs its own command (`do`), every
+thing they fetch that isn't carried needs a `take`, and you must at least
+walk to the farthest room still to visit (counting every exit, locked or
+not). tests/kiln/solve_test.kn checks it never exceeds the solver's
+shortest way, from random states of every game.
+```kiln
+let telegraph = import "telegraph"
+engine.moves_needed(engine.new_game(telegraph.world))   # -> 11
 ```
 
 ### Playing

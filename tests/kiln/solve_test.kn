@@ -280,3 +280,82 @@ test("no dead ends: from random openings, The Last Firing and The Snowbound Wire
     })
   }
 })
+
+# -- time and the dawns (turn 52) ------------------------------------------------------
+#
+# `engine.moves_needed` works a lower bound out of a world's hints, and a
+# world with a `deadline` and no `lost` of its own is lost when the bound
+# runs past it. A lower bound must never be more than the shortest way: the
+# solver checks that from random states of every game.
+
+test("moves_needed never exceeds the shortest way, from anywhere", fn() {
+  let prop = import "prop"
+  assert_eq(map([firing, lighthouse, telegraph], fn(w) -> engine.moves_needed(engine.new_game(w))), [14, 12, 11])
+  for world in [firing, lighthouse, telegraph] {
+    let words = solve.vocabulary(world)
+    prop.forall_with(%{runs: 3, max_size: 25, seed: 52}, prop.lists(prop.one_of(words)), fn(opening) {
+      let g = engine.new_game(world)
+      for c in opening { if not g.over { engine.step(g, c) } }
+      if g.over { return true }
+      let path = fast(g).path
+      path == nil or engine.moves_needed(g) <= len(path)
+    })
+  }
+})
+
+test("the dawn: lost exactly when the bound runs past it, and never wrongly", fn() {
+  # The Snowbound Wire from the counter needs at least 11 moves, and dawn is
+  # move 50: lost after 40 waits, not after 39.
+  for n in [39, 40] {
+    let g = engine.new_game(telegraph)
+    for _i in range(n) { engine.step(g, "wait") }
+    assert_eq(engine.lost(g) != nil, n == 40, n)
+  }
+  let g = engine.new_game(telegraph)
+  for _i in range(40) { engine.step(g, "wait") }
+  assert_eq(engine.lost(g), "Dawn comes at move 50, and what's left takes at least 11 more moves.")
+  assert_eq(solve.solve(g).path, nil)                # and really nothing wins
+  # The bound is sound, not exact: after 39 waits the shortest way (15)
+  # doesn't fit either, though lost can't tell yet.
+  let h = engine.new_game(telegraph)
+  for _i in range(39) { engine.step(h, "wait") }
+  assert_eq([engine.lost(h), fast(h).path], [nil, nil])
+  # The Last Firing: the same, against its dawn at move 60.
+  let f = engine.new_game(firing)
+  for _i in range(47) { engine.step(f, "wait") }
+  assert(contains_text(engine.lost(f), "Dawn comes at move 60"), engine.lost(f))
+  assert_eq(fast(f).path, nil)
+})
+
+test("from late openings, the dawn's lost is never wrong", fn() {
+  # Whenever lost says so, the full search finds no win.
+  let prop = import "prop"
+  let words = solve.vocabulary(telegraph)
+  let late = prop.lists(prop.one_of(words))
+  let saw = 0
+  prop.forall_with(%{runs: 4, max_size: 12, seed: 52}, late, fn(opening) {
+    let g = engine.new_game(telegraph)
+    for _i in range(38) { engine.step(g, "wait") }
+    for c in opening { if not g.over { engine.step(g, c) } }
+    if g.over or engine.lost(g) == nil { return true }
+    saw = saw + 1
+    solve.solve(g).path == nil
+  })
+  assert(saw >= 1, saw)
+})
+
+test("time says how many moves are left to spare, without spending one", fn() {
+  let g = engine.new_game(telegraph)
+  assert_eq(engine.step(g, "time"),
+            "Move 0. Dawn comes at move 50. What's left takes at least 11 more moves, so you have at most 39 to spare.")
+  assert_eq(g.moves, 0)
+  for _i in range(45) { engine.step(g, "wait") }
+  assert_eq(engine.step(g, "time"), "Move 45. Dawn comes at move 50, and what's left takes at least 11 more moves: there isn't time.")
+  assert(starts_with(engine.step(g, "hint"), "Hint: You can't win from here. Dawn comes at move 50"))
+  # The Keeper's Light uses its own, tighter bound.
+  assert(contains_text(engine.step(engine.new_game(lighthouse), "time"), "The wreck comes at move 40. What's left takes at least 12"))
+  # A world with no deadline, or no hints to bound with.
+  assert_eq(engine.step(engine.new_game(%{...telegraph, deadline: nil}), "time"), "Move 0. There's no hurry.")
+  assert_eq(engine.step(engine.new_game(%{...telegraph, hints: nil}), "time"), "Move 0. Dawn comes at move 50.")
+  assert_eq(engine.moves_needed(engine.new_game(%{...telegraph, hints: nil})), nil)
+})

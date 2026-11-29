@@ -235,4 +235,6 @@ let lost = fn(g) {
 }
 let best = "THE END (the ship is safe"
 
-let world = %{title, intro, best, start: "beach", rooms, items, rules, tick, hints, lost, flags: %{tide_out: true}}
+let deadline = %{move: WRECK, what: "the wreck"}
+
+let world = %{title, intro, best, deadline, moves_needed, start: "beach", rooms, items, rules, tick, hints, lost, flags: %{tide_out: true}}

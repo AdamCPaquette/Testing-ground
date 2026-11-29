@@ -165,4 +165,6 @@ let hints = [
 
 let best = "THE END (the message got through"
 
-let world = %{title, intro, best, start: "counter", rooms, items, rules, tick, marks, hints}
+let deadline = %{move: DAWN, what: "dawn"}
+
+let world = %{title, intro, best, deadline, start: "counter", rooms, items, rules, tick, marks, hints}

@@ -290,6 +290,30 @@ stuck only where the world's `lost` agrees. `where <thing>` is free: it
 names the room where you last saw something and gives the way there, but it
 knows only about things you've seen.
 
+**Time.** A world can say when time runs out, with `deadline: %{move,
+what}`: the last move on which it can still be won, and what happens then
+(dawn, or the wreck). The free command `time` answers like this:
+
+```
+> time
+Move 0. Dawn comes at move 50. What's left takes at least 11 more moves, so you have at most 39 to spare.
+```
+
+- `engine.moves_needed(g)` is a lower bound on the moves the rest of the
+  game takes. It uses the world's own `moves_needed` if it has one (The
+  Keeper's Light does). Otherwise it is worked out from the hints:
+  - one command for each hint not yet done;
+  - one `take` for each thing they need that you don't carry;
+  - the walk to the farthest room still to visit, counting every exit,
+    locked or not.
+- A world with a `deadline` and no `lost` of its own is lost once
+  `moves + moves_needed` passes the deadline. So both dawns now have a
+  `lost`, and `hint` says so. The bound is sound but not exact: it can
+  only say "lost" too late, never too early.
+- `tests/kiln/solve_test.kn` checks the bound against the solver from
+  random states of every game, and checks with the full search that the
+  dawn's `lost` is never wrong.
+
 **Solving.** `python -m kiln examples/adventure/main.kn lighthouse --solve`
 prints the shortest way to the game's best ending. Each world names its
 best ending with `best` (`"THE END (the ship is safe"`).

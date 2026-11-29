@@ -225,13 +225,13 @@ let _apply = fn(g, verb, ids) {
 }
 
 # The reply to `help`.
-let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop."
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, hint, time, where <thing>, undo, save, load, and other verbs like open, light or put. Type quit to stop."
 
 let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
 
 # Commands that don't spend a move (and so don't let the clock tick).
 let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], ["save"], ["load"], ["undo"],
-            ["hint"], ["hints"]]
+            ["hint"], ["hints"], ["time"]]
 
 # One command in, one reply out. A command that spends a move then runs the
 # world's `tick(g)` hook (if any), whose message is added to the reply. A tick
@@ -273,6 +273,7 @@ let _command = fn(g, words) {
     ["look"] | ["l"] -> describe_room(g)
     ["help"] | ["?"] -> HELP
     ["hint"] | ["hints"] -> _hint(g)
+    ["time"] -> _time(g)
     ["where", ...thing] if len(thing) > 0 -> _where(g, thing)
     ["inventory"] | ["i"] | ["inv"] ->
       if g.inventory == [] { "You are empty-handed." } else { "You are carrying {_list_names(g, g.inventory)}." }
@@ -776,7 +777,79 @@ let _plan = fn(g, h) {
 #   engine.lost(g)                           # -> nil
 #   g.flags.tide_out = false
 #   starts_with(engine.lost(g), "The oil")   # -> true
-let lost = fn(g) -> if g.world.lost == nil or g.over { nil } else { g.world.lost(g) }
+#
+# Turn 52: a world with a `deadline` but no `lost` of its own is lost once
+# even the fewest moves the rest could take (`moves_needed`) run past it.
+#   let telegraph = import "telegraph"
+#   let late = engine.new_game(telegraph.world)
+#   late.moves = 45
+#   starts_with(engine.lost(late), "Dawn comes at move 50")   # -> true
+let lost = fn(g) {
+  if g.over { return nil }
+  if g.world.lost != nil { return g.world.lost(g) }
+  let d = g.world.deadline
+  let need = moves_needed(g)
+  if d == nil or need == nil or g.moves + need <= d.move { return nil }
+  "{upper(slice(d.what, 0, 1))}{slice(d.what, 1)} comes at move {d.move}, and what's left takes at least {need} more moves."
+}
+
+# -- time (turn 52) ---------------------------------------------------------------------
+#
+# A world may say when time runs out, with `deadline: %{move, what}`: the last
+# move on which the game can still be won, and what happens then ("dawn").
+# `moves_needed(g)` is a lower bound on the moves the rest of the game takes:
+# the world's own `moves_needed`, if it has one, or else one worked out from
+# its hints. Every hint not yet done needs its own command (`do`), every
+# thing they fetch that isn't carried needs a `take`, and you must at least
+# walk to the farthest room still to visit (counting every exit, locked or
+# not). tests/kiln/solve_test.kn checks it never exceeds the solver's
+# shortest way, from random states of every game.
+#   let telegraph = import "telegraph"
+#   engine.moves_needed(engine.new_game(telegraph.world))   # -> 11
+let moves_needed = fn(g) {
+  if g.world.moves_needed != nil { return g.world.moves_needed(g) }
+  let hints = g.world.hints or []
+  if hints == [] { return nil }
+  let open = filter(hints, fn(h) -> not _done(g, h))
+  let acts = uniq(flat_map(open, fn(h) -> if h.do == nil { [] } else { [h.do] }))
+  let fetch = uniq(flat_map(open, fn(h) -> h.fetch or [])) |> filter(fn(id) -> not carrying(g, id))
+  let rooms = [...flat_map(open, fn(h) -> if h.at == nil { [] } else { [h.at] }),
+               ...flat_map(fetch, fn(id) -> match _lying(g, id) { nil -> [], room -> [room] })]
+  let far = _distances(g.world, g.room)
+  len(acts) + len(fetch) + max([0, ...map(rooms, fn(r) -> far[r] or 0)])
+}
+
+# Steps from `from` to every room, by every exit, open or not.
+let _distances = fn(world, from) {
+  let d = %{}
+  d[from] = 0
+  let queue = [from]
+  let i = 0
+  while i < len(queue) {
+    let room = queue[i]
+    i = i + 1
+    for exit in values(world.rooms[room].exits) {
+      let to = _target(exit)
+      if not has(d, to) {
+        d[to] = d[room] + 1
+        push(queue, to)
+      }
+    }
+  }
+  d
+}
+
+# The reply to `time`, which doesn't spend a move.
+let _time = fn(g) {
+  let d = g.world.deadline
+  if d == nil { return "Move {g.moves}. There's no hurry." }
+  let need = moves_needed(g)
+  let when = "Move {g.moves}. {upper(slice(d.what, 0, 1))}{slice(d.what, 1)} comes at move {d.move}"
+  if need == nil { return "{when}." }
+  let spare = d.move - g.moves - need
+  if spare < 0 { return "{when}, and what's left takes at least {need} more moves: there isn't time." }
+  "{when}. What's left takes at least {need} more moves, so you have at most {spare} to spare."
+}
 
 let _hint = fn(g) {
   if (g.world.hints or []) == [] { return "There are no hints for this game." }
