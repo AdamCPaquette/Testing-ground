@@ -94,7 +94,8 @@ for r in range(len(pictures[0])) {
 # The text-adventure engine in `examples/adventure/` lays rooms out on a grid
 # by following their compass exits, then draws them on a text `sheet` with
 # boxes and lines. This is the whole of *The Last Firing*. Dashed lines are
-# stairs, and × marks an exit that is still locked. In the game, the `map`
+# stairs, × marks an exit that is still locked, and the `c` on
+# the Glaze Room is Ash, the cat who wanders the game. In the game, the `map`
 # command draws only the rooms you've visited, with `?` for the ones beyond.
 let engine = import "../examples/adventure/engine"
 let %{world} = import "../examples/adventure/game"

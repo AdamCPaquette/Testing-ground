@@ -12,7 +12,8 @@
 # World shape:
 #   %{title, intro, start,
 #     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs, refuse}}, items: [id]}},
-#     items: %{id: %{name, words: [..], desc, fixed?, on_examine?: fn(g)}},
+#     items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
+#     state?: fn() -> map, tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
 #     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}]}
 # A `desc` may be a string or fn(g) -> string. A rule fires when the verb is
 # one of its verbs, every object you name is one of its objects, and all its
@@ -35,9 +36,15 @@ let new_game = fn(world) -> %{
   # Each room's items are copied, so a game never edits the world it came from.
   items: from_entries(entries(world.rooms) |> map(fn([id, r]) -> [id, [...(r.items or [])]])),
   flags: %{},
+  # World-owned data (an NPC's room, a random generator...): the engine never
+  # looks inside, but saves and restores it. `world.state` makes a fresh one.
+  state: if world.state == nil { %{} } else { world.state() },
   moves: 0,
   over: false,
+  history: [],     # [command, snapshot] pairs for `undo`; never saved
 }
+
+let UNDO_DEPTH = 50
 
 # Helpers for rules (exported so a game's rules can use them).
 let flag = fn(g, name) -> g.flags[name] == true
@@ -51,6 +58,12 @@ let take_away = fn(g, id) {
   g.items[g.room] = g.items[g.room] |> filter(fn(x) -> x != id)
 }
 let place = fn(g, room, id) { push(g.items[room], id) }
+# Move an item from wherever it is (any room, or the inventory) to `room`.
+let move_item = fn(g, id, room) {
+  g.inventory = g.inventory |> filter(fn(x) -> x != id)
+  for r in keys(g.items) { g.items[r] = g.items[r] |> filter(fn(x) -> x != id) }
+  push(g.items[room], id)
+}
 let finish = fn(g, text) {
   g.over = true
   text
@@ -69,9 +82,13 @@ let _list_names = fn(g, ids) -> match ids |> map(fn(id) -> _item(g, id).name) {
 
 let describe_room = fn(g) {
   let room = g.world.rooms[g.room]
-  let loose = g.items[g.room] |> filter(fn(id) -> not (_item(g, id).fixed or false))
+  let ids = g.items[g.room]
+  let present = ids |> filter(fn(id) -> _item(g, id).presence != nil)
+  let loose = ids |> filter(fn(id) -> not (_item(g, id).fixed or false) and _item(g, id).presence == nil)
   let parts = [room.name, _text(g, room.desc)]
   if len(loose) > 0 { push(parts, "You can see {_list_names(g, loose)} here.") }
+  # An item with `presence` (a creature, say) gets its own sentence instead.
+  for id in present { push(parts, _text(g, _item(g, id).presence)) }
   let exits = keys(room.exits)
   if len(exits) > 0 { push(parts, "Exits: {join(exits, ", ")}.") }
   join(parts, "\n")
@@ -118,6 +135,7 @@ let _go = fn(g, dir) {
 let _take = fn(g, id) -> match _item(g, id) {
   _ if carrying(g, id) -> "You already have that."
   %{fixed: true, name} -> "You can't carry {name}."
+  %{fixed: why} if type(why) == "string" -> why
   %{name} -> {
     take_away(g, id)
     give(g, id)
@@ -157,15 +175,21 @@ let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thi
 let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
 
 # Commands that don't spend a move (and so don't let the clock tick).
-let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], ["save"], ["load"]]
+let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], ["save"], ["load"], ["undo"]]
 
 # One command in, one reply out. A command that spends a move then runs the
 # world's `tick(g)` hook (if any), whose message is added to the reply. A tick
 # may end the game (with `finish`), e.g. when time runs out.
+#
+# Every command that spends a move first records a snapshot, so `undo` can
+# take it back, even one that ended the game.
 let step = fn(g, line) {
-  if g.over { return "The game is over." }
   let words = _words(line)
+  if words == ["undo"] { return _undo(g) }
+  if g.over { return "The game is over. (Type undo to take back the last move.)" }
   if contains(FREE, words) { return _command(g, words) }
+  push(g.history, [trim(line), snapshot(g)])
+  if len(g.history) > UNDO_DEPTH { g.history = slice(g.history, 1) }
   g.moves = g.moves + 1
   let reply = _command(g, words)
   if g.over or g.world.tick == nil { return reply }
@@ -297,6 +321,16 @@ let draw_map = fn(g, known) {
     _draw.box(s, x, y, bw, bh, style)
     _draw.write(s, x + (bw - len(name)) // 2, y + 1, name)
   }
+  # A world can mark rooms (where an NPC is, say): `marks(g)` gives
+  # [room, character] pairs, drawn on the box's top edge, near its corner.
+  if g.world.marks != nil {
+    for [id, ch] in g.world.marks(g) {
+      if contains(known, id) {
+        let [x, y] = at(id)
+        _draw.put(s, x + bw - 3, y, ch)
+      }
+    }
+  }
   _draw.show(s)
 }
 
@@ -331,11 +365,26 @@ let wrap = fn(text, width) -> lines(text) |> map(fn(para) {
 let json = import "json"
 let SAVE_VERSION = 1
 
-# The game state as JSON text (everything but the world, which is code).
+# The game state as JSON text (everything but the world, which is code, and
+# the undo history).
 let snapshot = fn(g) -> json.stringify(%{
   version: SAVE_VERSION, title: g.world.title, room: g.room, visited: g.visited,
   inventory: g.inventory, items: g.items, flags: g.flags, moves: g.moves,
+  state: g.state,
 })
+
+# Take back the last move, in place (so the caller's `g` stays the game).
+let _undo = fn(g) -> match g.history {
+  [] -> "There's nothing to undo."
+  _ -> {
+    let [line, text] = pop(g.history)
+    let back = restore(g.world, text)
+    for k in ["room", "visited", "inventory", "items", "flags", "moves", "state", "over"] {
+      g[k] = back[k]
+    }
+    "Undone: {line}\n{describe_room(g)}"
+  }
+}
 
 # A game from `snapshot` text, checked against `world`. Raises with a reason
 # if the text isn't a save of this game.
@@ -353,7 +402,10 @@ let restore = fn(world, text) {
       for id in [...inventory, ...flat_map(values(items), fn(xs) -> xs)] {
         if not known(id) { error("save names an unknown item {repr(id)}") }
       }
-      %{world, room, visited, inventory, items, flags, moves, over: false}
+      # Saves from before turn 26 have no `state`: start the world's afresh.
+      let state = if has(data, "state") { data.state } else { new_game(world).state }
+      if type(state) != "map" { error("save has a bad world state ({type(state)}, not a map)") }
+      %{world, room, visited, inventory, items, flags, moves, state, over: false, history: []}
     }
     _ -> error("save file is missing fields")
   }
@@ -384,6 +436,11 @@ let play = fn(world, io) {
       _ -> step(g, line)
     }
     io.say(wrap(reply, 72))
+    # At the end, offer one chance to take the last move back.
+    if g.over and g.history != [] {
+      let again = io.read("\n(Type undo to take that back, or press Enter to leave.) ")
+      if again != nil and _words(again) == ["undo"] { io.say(wrap(step(g, "undo"), 72)) }
+    }
   }
   g
 }

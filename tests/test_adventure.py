@@ -73,5 +73,15 @@ class TestAdventure(unittest.TestCase):
         self.assertIn("You are carrying an oil lamp.", out)
 
 
+    def test_undo_through_the_cli(self):
+        # Turn 26: undo works inside play(), and after the game has ended.
+        status, out, _ = play("take lamp\nundo\ni\nquit\nundo\nlook\nquit\n\n")
+        self.assertEqual(status, 0)
+        self.assertIn("Undone: take lamp", out)
+        self.assertIn("You are empty-handed.", out)
+        self.assertEqual(out.count("Type undo to take that back"), 2)
+        self.assertIn("Undone: quit", out)
+        self.assertEqual(out.count("go home"), 2)
+
 if __name__ == "__main__":
     unittest.main()

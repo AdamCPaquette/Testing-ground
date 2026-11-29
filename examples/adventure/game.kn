@@ -1,7 +1,8 @@
 # The Last Firing: a short text adventure, built on engine.kn.
 # Play it:  python -m kiln examples/adventure/main.kn
 
-let %{flag, set_flag, carrying, give, take_away, place, finish} = import "engine"
+let %{flag, set_flag, carrying, give, take_away, place, move_item, finish} = import "engine"
+let random = import "random"
 
 let title = "THE LAST FIRING"
 
@@ -23,7 +24,7 @@ let rooms = %{
     name: "The Glaze Room",
     desc: "Shelves of jars line the walls, each labelled in your teacher's tiny handwriting. A bucket of blue glaze sits on the floor. The studio is back to the west.",
     exits: %{west: "studio"},
-    items: ["glaze", "matches"],
+    items: ["glaze", "matches", "cat"],
   },
   cellar: %{
     name: "The Cellar",
@@ -77,11 +78,21 @@ let items = %{
          desc: fn(g) -> if flag(g, "glazed") { "Your pot, dipped in blue glaze. It looks like the sky before snow." } else { "Your pot, still grey and raw. It's a little lopsided. You like it anyway." }},
   shed: %{name: "the shed door", words: ["shed", "door", "padlock", "lock"], fixed: true,
           desc: fn(g) -> if flag(g, "shed_open") { "The door stands open." } else { "A heavy padlock holds it shut." }},
+  cat: %{name: "Ash", words: ["ash", "cat", "grey", "gray", "kitten"],
+         fixed: "Ash goes boneless and pours out of your arms. Cats don't get carried tonight.",
+         presence: fn(g) -> if g.room == "shed" and flag(g, "kiln_loaded") {
+           "Ash, your teacher's grey cat, is sitting by the firebox as if she knows what's coming."
+         } else {
+           "Ash, your teacher's grey cat, is here, watching you with yellow eyes."
+         },
+         desc: "A grey cat with a torn ear and very definite opinions. She has lived with the kilns longer than you have."},
   kiln: %{name: "the kiln", words: ["kiln", "brick", "firebox", "wood"], fixed: true,
           desc: "Old brick, black with soot. It holds one shelf."},
 }
 
 let rules = [
+  %{verbs: ["pet", "stroke", "scratch", "pat"], objects: ["cat"],
+    run: fn(g) -> "Ash leans into your hand and purrs like a little engine."},
   %{verbs: ["light", "use", "strike"], objects: ["lamp", "matches"],
     check: fn(g) -> if flag(g, "lamp_lit") { "The lamp is already lit." } else { nil },
     run: fn(g) {
@@ -116,7 +127,7 @@ let rules = [
     check: fn(g) -> if flag(g, "kiln_loaded") { nil } else {
       "Firing an empty kiln would burn the last of the wood for nothing."
     },
-    run: fn(g) -> finish(g, if flag(g, "glazed") {
+    run: fn(g) -> finish(g, _with_ash(g) + if flag(g, "glazed") {
       "The kindling catches, then the split wood. You feed the fire all night. When the kiln has cooled at dawn, you open it: the pot has come out a deep, shining blue. Your teacher will love it. THE END (best ending, {g.moves} moves)"
     } else {
       "The kindling catches, then the split wood. You feed the fire all night. At dawn the pot comes out hard and pale: fired, but bare. Not bad for a first try. THE END (glaze it next time for the best ending; {g.moves} moves)"
@@ -125,8 +136,38 @@ let rules = [
 
 # The night clock: runs after every move that spends time (the engine skips
 # look-free commands like map, inventory, help, save and load).
+# -- Ash the cat (turn 26) -----------------------------------------------------
+#
+# Ash wanders: after each move she may walk through one exit, using a seeded
+# random generator kept in g.state so a saved (or undone) game replays the same
+# cat. She never goes down to the cellar, and only enters the shed once it's
+# open. You hear about it only when she comes or goes from your room.
+
+let CAT_ROOMS = ["studio", "glaze_room", "yard", "shed"]
+
+let state = fn() -> %{cat: "glaze_room", rng: random.rng(1815)}
+
+let _target = fn(exit) -> if type(exit) == "map" { exit.to } else { exit }
+
+let _cat_moves = fn(g) {
+  let from = g.state.cat
+  let ways = values(rooms[from].exits) |> map(_target)
+    |> filter(fn(r) -> contains(CAT_ROOMS, r) and (r != "shed" or flag(g, "shed_open")))
+  if len(ways) == 0 or random.int(g.state.rng, 1, 3) != 1 { return nil }
+  let to = random.choice(g.state.rng, ways)
+  g.state.cat = to
+  move_item(g, "cat", to)
+  if from == g.room { "Ash slips out of the room." }
+  else if to == g.room { "Ash pads in and winds around your ankles." }
+  else { nil }
+}
+
+let _with_ash = fn(g) -> if g.state.cat == "shed" { "Ash settles against the warm bricks to keep you company. " } else { "" }
+
+let marks = fn(g) -> [[g.state.cat, "c"]]
+
 let DAWN = 60
-let tick = fn(g) -> match g.moves {
+let _clock = fn(g) -> match g.moves {
   30 -> "Somewhere a dog barks. The night is half gone."
   45 -> "The sky over the yard is turning from black to grey."
   55 -> "A thin line of light shows in the east. You don't have long."
@@ -134,4 +175,12 @@ let tick = fn(g) -> match g.moves {
   _ -> nil
 }
 
-let world = %{title, intro, start: "studio", rooms, items, rules, tick}
+# The clock can end the game; otherwise the cat's news and the clock's join.
+let tick = fn(g) {
+  let time = _clock(g)
+  if g.over { return time }
+  let news = [_cat_moves(g), time] |> filter(fn(x) -> x != nil)
+  if news == [] { nil } else { join(news, "\n") }
+}
+
+let world = %{title, intro, start: "studio", rooms, items, rules, tick, state, marks}

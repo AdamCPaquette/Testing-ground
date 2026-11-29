@@ -180,6 +180,25 @@ let tick = fn(g) -> match g.moves {
 }
 ```
 
+**Characters and undo.**
+- *Ash*, the teacher's grey cat, wanders the studio, the glaze room, the
+  yard and, once it's open, the shed. You hear about her only when she comes
+  or goes from your room. You can `pet` her but not carry her, and an ending
+  notices her if she's in the shed.
+- Ash is a plain item with a **`presence`** sentence, so she isn't listed
+  with the loose items. Her `fixed` value is a refusal message instead of
+  `true`, and `move_item` moves her between rooms.
+- Her room and her seeded random generator live in **`g.state`**. A world
+  creates that map with `world.state()`. The engine never looks inside it but
+  saves and restores it, so a reloaded game replays the same cat. Older
+  saves without it still load.
+- A world's `marks(g)` puts a character on the map. Ash is the `c` on her
+  room's top edge.
+- **`undo`** is free and takes back the last move: the room, the items, the
+  clock and the cat. Every counted move records a snapshot, up to
+  `UNDO_DEPTH` (50). Undo works after the game has ended too, and `play()`
+  offers it at the end.
+
 ## A Lisp, written in Kiln
 
 `examples/lisp/lisp.kn` is a small Scheme (about 300 lines of Kiln): a reader,

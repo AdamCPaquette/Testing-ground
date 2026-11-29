@@ -26,7 +26,7 @@ test("the plain ending: fire it unglazed", fn() {
   let [g, replies] = script([...TO_POT, "n", "load pot into kiln", "fire kiln"])
   assert(g.over)
   assert(contains_text(replies[-1], "fired, but bare"))
-  assert_eq(engine.step(g, "look"), "The game is over.")
+  assert(starts_with(engine.step(g, "look"), "The game is over."))
 })
 
 test("locked exits explain themselves", fn() {
@@ -170,7 +170,7 @@ test("looking around is free; acting spends a move", fn() {
 test("the night clock speaks, then runs out", fn() {
   let [g, replies] = script(range(60) |> map(fn(_i) -> "wait"))
   assert(contains_text(replies[29], "half gone"), replies[29])
-  assert_eq(replies[30], "Time passes.")
+  assert(starts_with(replies[30], "Time passes.") and not contains_text(replies[30], "half"), replies[30])
   assert(contains_text(replies[44], "grey"))
   assert(contains_text(replies[54], "line of light"))
   assert(g.over)
@@ -229,4 +229,139 @@ test("load with nothing saved, and save/load without play()", fn() {
                        say: fn(t) -> push(said, t), load: fn() -> nil})
   assert_eq(said[-1], "Couldn't load: there is no saved game")
   assert(contains_text(last(["save"]), "play()"))
+})
+
+# -- turn 26: Ash the cat, world state, undo ----------------------------------
+
+let BEST = ["take lamp", "e", "take matches", "light lamp", "w", "d", "take clay", "u",
+            "throw clay on wheel", "e", "glaze pot", "w", "x wheel", "take key", "n",
+            "use key on padlock", "n", "put pot in kiln", "light kiln"]
+
+test("Ash has her own sentence, and won't be carried", fn() {
+  let r = last(["e"])
+  assert(contains_text(r, "Ash, your teacher's grey cat, is here"), r)
+  assert(not contains_text(r, "You can see a box of matches and"), r)   # not in the item list
+  let g = engine.new_game(world)
+  engine.step(g, "e")
+  assert(contains_text(engine.step(g, "take ash"), "pours out of your arms"))
+  g.state.cat = "glaze_room"                      # in case she wandered off
+  engine.move_item(g, "cat", "glaze_room")
+  assert(starts_with(engine.step(g, "pet the cat"), "Ash leans into your hand"))
+  assert(not contains(g.inventory, "cat"))
+})
+
+test("Ash wanders the same way every game, but never into the cellar", fn() {
+  let walk = fn() {
+    let g = engine.new_game(world)
+    map(range(60), fn(_i) {
+      engine.step(g, "wait")
+      g.state.cat
+    })
+  }
+  let rooms = walk()
+  assert_eq(rooms, walk())
+  assert(len(uniq(rooms)) >= 2, rooms)
+  assert(all(rooms, fn(r) -> contains(["studio", "glaze_room", "yard"], r)), rooms)   # shed is shut
+})
+
+test("you only hear about Ash when she comes or goes", fn() {
+  let g = engine.new_game(world)
+  let news = []
+  for _i in range(58) {
+    let before = g.state.cat
+    let r = engine.step(g, "wait")
+    let moved = g.state.cat != before
+    let involves_me = before == g.room or g.state.cat == g.room
+    assert_eq(contains_text(r, "Ash"), moved and involves_me)
+    if contains_text(r, "Ash") { push(news, r) }
+  }
+  assert(len(news) > 0)
+})
+
+test("Ash is part of the save, generator and all", fn() {
+  let g = engine.new_game(world)
+  for _i in range(7) { engine.step(g, "wait") }
+  let h = engine.restore(world, engine.snapshot(g))
+  assert_eq(h.state, g.state)
+  let next = fn(game) -> map(range(20), fn(_i) {
+    engine.step(game, "wait")
+    game.state.cat
+  })
+  assert_eq(next(h), next(g))                     # the restored cat walks the same way
+})
+
+test("saves without world state still load", fn() {
+  let json = import "json"
+  let g = engine.new_game(world)
+  engine.step(g, "take lamp")
+  let data = json.parse(engine.snapshot(g))
+  let old = engine.restore(world, json.stringify(from_entries(entries(data) |> filter(fn([k, _v]) -> k != "state"))))
+  assert_eq(old.state.cat, "glaze_room")
+  assert_eq(old.inventory, ["lamp"])
+  let bad = try(engine.restore, world, json.stringify(%{...data, state: 5}))
+  assert(contains_text(bad.err, "bad world state"), bad.err)
+})
+
+test("the ending notices Ash in the shed", fn() {
+  let g = engine.new_game(world)
+  for c in slice(BEST, 0, -1) { engine.step(g, c) }
+  g.state.cat = "shed"
+  assert(contains_text(engine.step(g, "light kiln"), "Ash settles against the warm bricks"))
+})
+
+test("the map marks Ash's room on its top edge", fn() {
+  let g = engine.new_game(world)
+  engine.step(g, "e")
+  g.state.cat = "glaze_room"
+  let m = engine.step(g, "map")
+  assert(contains_text(m, "═c═╗"), m)
+  g.state.cat = "yard"                            # not a room you know
+  assert(not contains_text(engine.step(g, "map"), "c═"))
+})
+
+test("undo takes back moves, in place", fn() {
+  let g = engine.new_game(world)
+  assert_eq(engine.step(g, "undo"), "There's nothing to undo.")
+  engine.step(g, "take lamp")
+  engine.step(g, "e")
+  let r = engine.step(g, "undo")
+  assert(starts_with(r, "Undone: e\nThe Studio"), r)
+  assert_eq([g.room, g.moves, g.inventory], ["studio", 1, ["lamp"]])
+  engine.step(g, "undo")
+  assert_eq([g.moves, g.inventory, g.items.studio], [0, [], ["wheel", "lamp"]])
+  assert_eq(engine.step(g, "undo"), "There's nothing to undo.")
+  engine.step(g, "i")                             # free commands aren't recorded
+  assert_eq(g.history, [])
+})
+
+test("undo brings back the world state and works after the end", fn() {
+  let g = engine.new_game(world)
+  for _i in range(10) { engine.step(g, "wait") }
+  let cat = g.state.cat
+  let rng = g.state.rng.state
+  engine.step(g, "wait")
+  engine.step(g, "undo")
+  assert_eq([g.state.cat, g.state.rng.state, g.moves], [cat, rng, 10])
+  engine.step(g, "quit")
+  assert(g.over)
+  assert(starts_with(engine.step(g, "look"), "The game is over."))
+  engine.step(g, "undo")
+  assert(not g.over)
+  assert(not contains_text(engine.snapshot(g), "history"))
+})
+
+test("undo remembers a bounded number of moves", fn() {
+  let g = engine.new_game(world)
+  for _i in range(engine.UNDO_DEPTH + 5) { engine.step(g, "wait") }
+  assert_eq(len(g.history), engine.UNDO_DEPTH)
+})
+
+test("a world without state, tick or marks still works", fn() {
+  let tiny = %{title: "T", start: "a", rules: [], items: %{},
+               rooms: %{a: %{name: "A", desc: "Room A.", exits: %{}}}}
+  let g = engine.new_game(tiny)
+  assert_eq(g.state, %{})
+  engine.step(g, "wait")
+  assert(starts_with(engine.step(g, "undo"), "Undone: wait"))
+  assert(contains_text(engine.step(g, "map"), "A"))
 })
