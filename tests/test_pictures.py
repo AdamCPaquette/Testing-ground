@@ -19,7 +19,7 @@ class TestPictures(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertEqual(status, 0, err.getvalue())
-        self.assertIn("3 pictures up to date", out.getvalue())
+        self.assertIn("4 pictures up to date", out.getvalue())
 
     def test_they_are_svg_with_strokes_and_names(self):
         with open(os.path.join(ROOT, "docs", "pictures", "the-last-firing.svg"), encoding="utf-8") as f:
@@ -29,6 +29,19 @@ class TestPictures(unittest.TestCase):
         self.assertIn('stroke-dasharray="3 3"', svg)      # stairs
         for letter in "TheStudio":
             self.assertIn(f">{letter}</text>", svg)
+
+    def test_the_replay_is_animated_and_its_tint_moves(self):
+        # Turn 42: the best ending of The Last Firing, one frame per map change.
+        import re
+        with open(os.path.join(ROOT, "docs", "pictures", "the-last-firing-replay.svg"), encoding="utf-8") as f:
+            svg = f.read()
+        frames = re.findall(r'<g class="f f\d+">(.*?)</g>\n(?=<g class="f|</svg>)', svg, re.S)
+        self.assertGreater(len(frames), 5)
+        self.assertIn("@keyframes kf", svg)
+        tints = [re.search(r'<rect class="tint"[^>]*>', fr).group(0) for fr in frames]
+        self.assertGreater(len(set(tints)), 3)                  # the player moves about
+        self.assertIn("lock", frames[0])                        # the cellar and the shed are barred
+        self.assertNotIn("lock", frames[-1])                    # and both are open by the end
 
 
 if __name__ == "__main__":

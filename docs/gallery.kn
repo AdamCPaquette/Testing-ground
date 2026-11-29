@@ -149,11 +149,31 @@ print(draw.scatter(map(enumerate(pos), fn([i, p]) -> [i, p]), 50, 6))
 # become filled bars, and everything else stays text. A notebook cell whose
 # value is an SVG is shown as a picture, saved beside this file in
 # `docs/gallery/`. Here are the random walk's sparkline and plot, and the
-# Keeper's Light map, as one image.
-let picture = join([
+# Keeper's Light map, composed on one sheet with `draw.paste`. The map is
+# `engine.map_sheet`, so it keeps its tags: the tinted room is where a new
+# game starts, and the × is the barred boathouse door.
+let walk = draw.sheet_of(join([
   draw.spark(map(filter(range(1001), fn(i) -> i % 20 == 0), fn(i) -> pos[i])),
   draw.scatter(map(enumerate(pos), fn([i, p]) -> [i, p]), 50, 6),
-  "",
-  engine.world_map(lighthouse.world),
-], "\n")
-draw.svg(draw.sheet_of(picture))
+], "\n"))
+let lighthouse_map = engine.map_sheet(engine.new_game(lighthouse.world), keys(lighthouse.world.rooms))
+let page = draw.sheet(max([walk.cols, lighthouse_map.cols]), walk.rows + 1 + lighthouse_map.rows)
+draw.paste(page, walk, 0, 0)
+draw.paste(page, lighthouse_map, 0, walk.rows + 1)
+draw.svg(page)
+
+# %% Life, animated
+# `draw.animate` makes one SVG from several sheets and shows them in turn:
+# here every generation of the glider from the Game of Life cell, 0.2 s
+# each, looping. A live cell is `██`, which `svg` draws as a filled square,
+# inside a box, and the generation number is written along the bottom.
+let life_frame = fn(gen) {
+  let s = draw.box(draw.sheet(2 * size + 2, size + 2), 0, 0, 2 * size + 2, size + 2, "light")
+  for y in range(size) {
+    for x in range(size) {
+      if frames[gen][y][x] { draw.write(s, 1 + 2 * x, 1 + y, "██") }
+    }
+  }
+  draw.write(s, 2, size + 1, " generation {gen} ")
+}
+draw.animate(map(range(len(frames)), life_frame), 200)

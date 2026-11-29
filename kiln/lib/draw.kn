@@ -633,7 +633,24 @@ let tag = fn(s, x, y, w, h, name) {
 #   contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
 #   contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
 let svg = fn(s) {
-  let [cw, ch] = [10, 20]
+  join([_svg_open(s.cols, s.rows), _svg_style(len(s.tags or %{}) > 0, ""), ..._svg_body(s), "</svg>"], "\n") + "\n"
+}
+
+let _CW = 10
+let _CH = 20
+
+let _svg_open = fn(cols, rows) ->
+  "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {cols * _CW} {rows * _CH}\" width=\"{cols * _CW}\" height=\"{rows * _CH}\">"
+
+let _svg_style = fn(tagged, extra) ->
+  "<style>.ln\{fill:none;stroke:#1f2328;stroke-linecap:square\}.tx\{fill:#1f2328;font:15px ui-monospace,Menlo,Consolas,monospace;text-anchor:middle\}" +
+    ".dt\{fill:none;stroke:#1f2328;stroke-width:2.6;stroke-linecap:round\}.bk\{fill:#1f2328\}" +
+    "@media (prefers-color-scheme:dark)\{.ln,.dt\{stroke:#e6edf3\}.tx,.bk\{fill:#e6edf3\}\}" +
+    (if tagged { _TAG_STYLE } else { "" }) + extra + "</style>"
+
+# The elements that draw a sheet, without the <svg> and <style> around them.
+let _svg_body = fn(s) {
+  let [cw, ch] = [_CW, _CH]
   let paths = %{}                       # "kind|tag" -> path data pieces
   let texts = []
   let tags = s.tags or %{}
@@ -717,17 +734,56 @@ let svg = fn(s) {
     let [y0, y1] = [min(map(here, fn(p) -> p[1])), max(map(here, fn(p) -> p[1]))]
     "<rect class=\"tint\" x=\"{x0 * cw + cw // 2}\" y=\"{y0 * ch + ch // 2}\" width=\"{(x1 - x0) * cw}\" height=\"{(y1 - y0) * ch}\"/>"
   }
+  [tint, ...shapes, text] |> filter(fn(p) -> p != "")
+}
+
+# Several sheets as one animated SVG: each is shown in turn for `ms`
+# milliseconds, looping. The frames are drawn as svg would draw them, in
+# groups that a CSS animation shows one at a time, so it plays in a browser
+# and in a Markdown image. The image is as big as the biggest frame. A
+# viewer who asks for reduced motion sees the last frame, still.
+#   let frames = [draw.sheet_of("a"), draw.sheet_of("b")]
+#   contains_text(draw.animate(frames, 500), "@keyframes")   # -> true
+#   draw.animate([], 500)                                     # -> error: at least one frame
+let animate = fn(sheets, ms) {
+  let n = len(sheets)
+  if n == 0 { error("draw.animate: needs at least one frame") }
+  if ms <= 0 { error("draw.animate: ms must be positive, got {ms}") }
+  let total = n * ms
+  let tagged = any(sheets, fn(s) -> len(s.tags or %{}) > 0)
+  # Each frame is visible for the first 1/n of the cycle, starting at its
+  # own delay; hidden the rest of the time.
+  let css = ".f\{visibility:hidden;animation:kf {total}ms step-end infinite\}" +
+    "@keyframes kf\{0%\{visibility:visible\}{round(10000 / n) / 100}%\{visibility:hidden\}\}" +
+    join(map(range(1, n), fn(i) -> ".f{i}\{animation-delay:{i * ms}ms\}"), "") +
+    "@media (prefers-reduced-motion:reduce)\{.f\{animation:none\}.f{n - 1}\{visibility:visible\}\}"
+  let groups = map(enumerate(sheets), fn([i, s]) -> "<g class=\"f f{i}\">\n{join(_svg_body(s), "\n")}\n</g>")
   join([
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {s.cols * cw} {s.rows * ch}\" width=\"{s.cols * cw}\" height=\"{s.rows * ch}\">",
-    "<style>.ln\{fill:none;stroke:#1f2328;stroke-linecap:square\}.tx\{fill:#1f2328;font:15px ui-monospace,Menlo,Consolas,monospace;text-anchor:middle\}" +
-      ".dt\{fill:none;stroke:#1f2328;stroke-width:2.6;stroke-linecap:round\}.bk\{fill:#1f2328\}" +
-      "@media (prefers-color-scheme:dark)\{.ln,.dt\{stroke:#e6edf3\}.tx,.bk\{fill:#e6edf3\}\}" +
-      (if len(tags) == 0 { "" } else { _TAG_STYLE }) + "</style>",
-    tint,
-    ...shapes,
-    text,
+    _svg_open(max(map(sheets, fn(s) -> s.cols)), max(map(sheets, fn(s) -> s.rows))),
+    _svg_style(tagged, css),
+    ...groups,
     "</svg>",
-  ] |> filter(fn(p) -> p != ""), "\n") + "\n"
+  ], "\n") + "\n"
+}
+
+# Copies `src` onto `dst` with its top-left cell at (`x`, `y`), clipped to
+# `dst`. Spaces in `src` are see-through, and its tags come along (a tag on a
+# space included, so a tint can cover a gap). Returns `dst`.
+#   draw.show(draw.paste(draw.sheet_of("....."), draw.sheet_of("a b"), 1, 0))   # -> ".a.b."
+#   draw.paste(draw.sheet(4, 1), draw.tag(draw.sheet_of("x"), 0, 0, 1, 1, "note"), 2, 0).tags   # -> %{["2,0"]: "note"}
+let paste = fn(dst, src, x, y) {
+  let tags = src.tags or %{}
+  for sy in range(src.rows) {
+    for sx in range(src.cols) {
+      let [dx, dy] = [x + sx, y + sy]
+      if dx < 0 or dy < 0 or dx >= dst.cols or dy >= dst.rows { continue }
+      let c = src.cells[sy][sx]
+      if c != " " { dst.cells[dy][dx] = c }
+      let t = tags["{sx},{sy}"]
+      if t != nil { dst.tags["{dx},{dy}"] = t }
+    }
+  }
+  dst
 }
 
 # The sheet as text, without trailing spaces or trailing blank lines.

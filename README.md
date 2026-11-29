@@ -514,10 +514,17 @@ Standard modules (written in Kiln):
     is the map as a tagged sheet: your room is `here`, locks are `lock`, Ash
     is a `note`, and rooms not yet seen are `dim`, as in the map at the top
     of the adventure section.
+    `paste(dst, src, x, y)` copies one sheet onto another, with spaces
+    see-through and tags kept, so tagged pictures compose.
+    `animate(sheets, ms)` is one SVG that shows the sheets in turn, `ms`
+    milliseconds each, looping (a CSS animation, so it plays as a Markdown
+    image; with reduced motion it shows the last frame).
     `docs/pictures.kn` draws the pictures in `docs/pictures/` (a test keeps
-    them current):
+    them current), including a replay of The Last Firing's best ending:
 
     ![Kiln's pipeline, drawn by draw.svg](docs/pictures/pipeline.svg)
+
+    ![The Last Firing's best ending, replayed on its map by draw.animate](docs/pictures/the-last-firing-replay.svg)
   - Paths around things: `find_path(cols, rows, from, to, cost)` is Dijkstra's
     algorithm on the grid, with a step costing 1 and a bend 4 more, and
     `cost(x, y)` blocking a cell (nil) or making it dearer. It returns the

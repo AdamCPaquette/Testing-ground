@@ -10,7 +10,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 | `json` | 3 | 3 |
 | `random` | 8 | 8 |
 | `prop` | 18 | 18 |
-| `draw` | 38 | 38 |
+| `draw` | 40 | 40 |
 
 ## The builtins
 
@@ -1223,6 +1223,29 @@ units.
 ```kiln
 contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
 contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
+```
+
+#### `draw.animate(sheets, ms)`
+
+Several sheets as one animated SVG: each is shown in turn for `ms`
+milliseconds, looping. The frames are drawn as svg would draw them, in
+groups that a CSS animation shows one at a time, so it plays in a browser
+and in a Markdown image. The image is as big as the biggest frame. A
+viewer who asks for reduced motion sees the last frame, still.
+```kiln
+let frames = [draw.sheet_of("a"), draw.sheet_of("b")]
+contains_text(draw.animate(frames, 500), "@keyframes")   # -> true
+draw.animate([], 500)                                     # -> error: at least one frame
+```
+
+#### `draw.paste(dst, src, x, y)`
+
+Copies `src` onto `dst` with its top-left cell at (`x`, `y`), clipped to
+`dst`. Spaces in `src` are see-through, and its tags come along (a tag on a
+space included, so a tint can cover a gap). Returns `dst`.
+```kiln
+draw.show(draw.paste(draw.sheet_of("....."), draw.sheet_of("a b"), 1, 0))   # -> ".a.b."
+draw.paste(draw.sheet(4, 1), draw.tag(draw.sheet_of("x"), 0, 0, 1, 1, "note"), 2, 0).tags   # -> %{["2,0"]: "note"}
 ```
 
 #### `draw.show(s)`
