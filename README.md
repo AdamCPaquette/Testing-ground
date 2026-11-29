@@ -123,6 +123,8 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   pad_left pad_right`. All take
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
+  Plain assignment to one (`map = 1`) is an error, at run time and in `kiln check`,
+  because every scope and context shares them.
 
 ## A Lisp, written in Kiln
 
@@ -261,6 +263,25 @@ while `eval` runs; a function that escapes the sandbox and is called later
 runs unmetered. Rights travel with functions: a function made outside, such
 as `read_file` itself, keeps its rights when sandboxed code calls it, so
 handing one in is a deliberate grant.
+
+Work proportional to data is charged too, so total work stays roughly linear
+in the budget:
+- Showing, comparing (`==`, `<`), sorting or searching a value costs its
+  *size*, counted the way the work is done. `a = [a, a]` repeated 40 times is
+  40 steps to build but 2^40 items to print, and printing it is refused for
+  exactly that reason.
+- A builtin that returns a new string, list or map pays its length. One that
+  hands back an argument, like `push`, pays nothing.
+- Decimal conversion of big numbers costs extra, since it's superlinear.
+- Error messages show values in a bounded form (`[[[…], […]], …`).
+
+`tests/test_escapes.py` lists each attack this closed and what it used to do.
+Values nested deeper than Python's stack (30,000 levels of `[[[...]]]`, or
+5,000 nested parentheses of source) give a catchable `nested too deeply`
+error, in or out of a sandbox.
+
+`python -m kiln --safe [--allow files,import] [--steps N] prog.kn` runs a
+whole program this way. `--allow` and `--steps` imply `--safe`.
 
 ## Modules
 

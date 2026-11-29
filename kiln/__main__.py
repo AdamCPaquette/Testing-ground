@@ -5,6 +5,10 @@
     python -m kiln -e 'code' a  run a snippet (likewise)
     ... --no-check              skip that check
     ... --profile               then print time per Kiln function (stderr)
+    ... --safe [--allow files,import] [--steps N]
+                                run sandboxed: only the allowed capabilities
+                                (files stdio process clock import), and at most
+                                N steps (calls, loop iterations, items built)
     python -m kiln test [paths] run *_test.kn files (default: tests/)
     python -m kiln check [paths] find mistakes without running (default: .)
     python -m kiln notebook f.kn  run f.kn cell by cell (# %%), write f.md (kiln/notebook.kn)
@@ -41,13 +45,17 @@ def _check_first(src, name):
     return 1
 
 
-def _run(interp, src, name, checked=True):
+def _run(interp, src, name, checked=True, sandbox=None):
     if checked:
         status = _check_first(src, name)
         if status is not None:
             return status
     try:
-        interp.run(src, name)
+        if sandbox is None:
+            interp.run(src, name)
+        else:                                 # the whole program in context(%{allow, steps})
+            make_context, evaluate = interp.builtins.vars["context"].func, interp.builtins.vars["eval"].func
+            evaluate(make_context(sandbox), src, name)
     except KilnExit as e:
         return e.code
     except KilnError as e:
@@ -67,14 +75,28 @@ def main(argv):
         from .checker import main as run_check
         return run_check(argv[2:])
     # Flags come first; everything after the program is the program's args().
-    rest, checked, profiler = argv[1:], True, None
-    while rest and rest[0] in ("--no-check", "--profile"):
+    rest, checked, profiler, sandbox = argv[1:], True, None, None
+    while rest and rest[0] in ("--no-check", "--profile", "--safe", "--allow", "--steps"):
         flag = rest.pop(0)
         if flag == "--no-check":
             checked = False
-        else:
+        elif flag == "--profile":
             from .profiler import Profiler
             profiler = Profiler()
+        else:                                 # --safe, --allow a,b, --steps n: run sandboxed
+            sandbox = sandbox or {"allow": []}
+            if flag != "--safe":
+                if not rest:
+                    print(f"kiln: {flag} needs a value", file=sys.stderr)
+                    return 2
+                value = rest.pop(0)
+                if flag == "--allow":
+                    sandbox["allow"] = [g for g in value.split(",") if g]
+                elif value.replace("_", "").isdigit():
+                    sandbox["steps"] = int(value.replace("_", ""))
+                else:
+                    print(f"kiln: --steps needs a positive integer, got {value!r}", file=sys.stderr)
+                    return 2
     if rest:
         if rest[0] == "-e" and len(rest) > 1:
             src, name, prog_args = rest[1], "<-e>", rest[2:]
@@ -82,7 +104,7 @@ def main(argv):
             with open(rest[0]) as f:
                 src, name, prog_args = f.read(), rest[0], rest[1:]
         interp = Interpreter(out=_Echo(), profiler=profiler, host=Host(argv=prog_args))
-        status = _run(interp, src, name, checked)
+        status = _run(interp, src, name, checked, sandbox)
         if profiler is not None:
             print(profiler.report(), file=sys.stderr)
         return status
@@ -104,4 +126,8 @@ def _read(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except BrokenPipeError:                   # `kiln prog.kn | head`: stop quietly, like Unix tools
+        sys.stderr.close()
+        os._exit(0)

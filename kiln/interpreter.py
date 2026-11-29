@@ -104,6 +104,10 @@ class Env:
         env = self.find(name)
         if env is None:
             raise KilnRuntimeError.at(line, f"cannot assign to undefined '{name}' (use let)")
+        if env.parent is None:
+            # Builtins and the prelude are shared by every scope (and every
+            # context); `push = 1` would break `map` for everyone. Shadow instead.
+            raise KilnRuntimeError.at(line, f"cannot assign to builtin '{name}' (use let to shadow it)")
         env.vars[name] = value
 
 
@@ -214,6 +218,84 @@ def repr_(v):
     return show(v)
 
 
+def _measure(v, limit):
+    """How much work showing or comparing `v` takes: 1 per item, plus string
+    lengths, counting shared sub-values every time they're reached (that is
+    the real cost: [a, a] prints `a` twice). Iterative, and stops as soon as
+    the count passes `limit`, so it's cheap even for a 2^40-leaf value."""
+    n, stack = 0, [v]
+    while stack and n <= limit:
+        x = stack.pop()
+        if x.__class__ is str:
+            n += len(x)
+        elif x.__class__ is list:
+            n += len(x) + 1
+            stack.extend(x)
+        elif x.__class__ is dict:
+            n += 2 * len(x) + 1
+            stack.extend(x)
+            stack.extend(x.values())
+        else:
+            n += 1
+    return n
+
+
+_BIG_SHOW = 1 << 4096
+_TOO_DEEP = "nested too deeply to handle: a value or the code has more levels than Python's stack allows"
+
+
+class _Enough(Exception):
+    pass
+
+
+def _brief(v, limit=1000, top_show=False):
+    """repr_(v) for error messages, but bounded: at most ~`limit` characters
+    and 30 levels deep, ending in "…" when cut. Identical to repr_ (or show,
+    with top_show) for anything that fits, so short messages don't change."""
+    out, size = [], [0]
+
+    def emit(text):
+        out.append(text)
+        size[0] += len(text)
+        if size[0] > limit:
+            raise _Enough
+
+    def walk(x, depth, top=False):
+        if x.__class__ is list:
+            if depth > 30:
+                return emit("[…]")
+            emit("[")
+            for i, y in enumerate(x):
+                if i:
+                    emit(", ")
+                walk(y, depth + 1)
+            emit("]")
+        elif x.__class__ is dict:
+            if not x:
+                return emit("%{}")
+            if depth > 30:
+                return emit("%{…}")
+            emit("%{")
+            for i, (k, y) in enumerate(x.items()):
+                if i:
+                    emit(", ")
+                emit(_show_key(k) + ": ")
+                walk(y, depth + 1)
+            emit("}")
+        else:
+            emit(show(x) if top and top_show or x.__class__ is not str else repr_(x))
+
+    try:
+        walk(v, 0, top=True)
+        return "".join(out)
+    except _Enough:
+        return "".join(out)[:limit] + "…"
+
+
+def _brief_show(v):
+    return _brief(v, top_show=True)
+
+
 def type_name(x):
     if x is None: return "nil"
     if isinstance(x, bool): return "bool"
@@ -252,10 +334,10 @@ def _destructure(pattern, value, out):
     if isinstance(pattern, A.PLit):
         if _eq(pattern.value, value):
             return None
-        return f"expected {repr_(pattern.value)}, got {repr_(value)}"
+        return f"expected {_brief(pattern.value)}, got {_brief(value)}"
     if isinstance(pattern, A.PList):
         if not isinstance(value, list):
-            return f"cannot destructure {type_name(value)} {repr_(value)} as a list"
+            return f"cannot destructure {type_name(value)} {_brief(value)} as a list"
         n = len(pattern.items)
         if len(value) < n or (pattern.rest is None and len(value) != n):
             want = f"at least {n}" if pattern.rest is not None else str(n)
@@ -269,12 +351,12 @@ def _destructure(pattern, value, out):
         return None
     if isinstance(pattern, A.PMap):
         if not isinstance(value, dict):
-            return f"cannot destructure {type_name(value)} {repr_(value)} as a map"
+            return f"cannot destructure {type_name(value)} {_brief(value)} as a map"
         for key, p in pattern.entries:
             # A key named in a pattern must be present (turn 7). Otherwise
             # %{ok: v} would match every map and `match` couldn't tell maps apart.
             if key not in value:
-                return f"map has no key {repr_(key)}"
+                return f"map has no key {_brief(key)}"
             err = _destructure(p, value[key], out)
             if err:
                 return err
@@ -322,7 +404,9 @@ class Interpreter:
 
     def _install_builtins(self):
         def print_(*args):
-            line = " ".join(show(a) for a in args)
+            line = " ".join(self.show(a) for a in args)
+            if self.steps_left is not None:
+                self.charge(len(line), "print()")
             self.output.append(line)
             return None
 
@@ -361,7 +445,7 @@ class Interpreter:
                      "list": lambda v: isinstance(v, list)}[kind]
             for v in vals:
                 if not check(v):
-                    raise KilnRuntimeError(f"{name}() expects a {kind}, got {type_name(v)} {repr_(v)}")
+                    raise KilnRuntimeError(f"{name}() expects a {kind}, got {type_name(v)} {_brief(v)}")
             return vals[0]
 
         def split(s, sep=None):
@@ -375,13 +459,24 @@ class Interpreter:
         # Moved from the prelude in turn 11, guided by `kiln --profile`.
         def join(xs, sep):
             need("string", "join", sep)
+            if self.steps_left is not None:
+                self.charge_value(xs, "join()")
             parts = [show(x) for x in _iterable("join", xs)]
             if self.steps_left is not None:
                 self.charge(sum(map(len, parts)) + len(sep) * max(len(parts) - 1, 0), "join()")
             return sep.join(parts)
 
         def contains(xs, target):
+            if self.steps_left is not None:
+                self.charge_value([xs, target], "contains()")
             return any(_eq(x, target) for x in _iterable("contains", xs))
+
+        def replace(s, old, new):
+            need("string", "replace", s, old, new)
+            if self.steps_left is not None:           # replace("aaa", "a", s) can grow s quadratically
+                hits = len(s) + 1 if old == "" else s.count(old)
+                self.charge(len(s) + hits * max(len(new) - len(old), 0), "replace()")
+            return s.replace(old, new)
 
         def slice_(xs, start, end=None):
             """xs[start:end] for lists and strings; negative indexes count from the end."""
@@ -389,17 +484,17 @@ class Interpreter:
                 raise KilnRuntimeError(f"slice() expects a list or string, got {type_name(xs)}")
             for v in (start, end):
                 if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
-                    raise KilnRuntimeError(f"slice() indexes must be integers, got {repr_(v)}")
+                    raise KilnRuntimeError(f"slice() indexes must be integers, got {_brief(v)}")
             return xs[start:end]
 
         def ord_(c):
             if not (isinstance(c, str) and len(c) == 1):
-                raise KilnRuntimeError(f"ord() expects one character, got {repr_(c)}")
+                raise KilnRuntimeError(f"ord() expects one character, got {_brief(c)}")
             return ord(c)
 
         def chr_(n):
             if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < 0x110000:
-                raise KilnRuntimeError(f"chr() expects a code point, got {repr_(n)}")
+                raise KilnRuntimeError(f"chr() expects a code point, got {_brief(n)}")
             return chr(n)
 
         def num(s):
@@ -409,6 +504,8 @@ class Interpreter:
             need("string", "num", s)
             try:
                 text = s.replace("_", "")
+                if self.steps_left is not None and len(text) > 64:    # decimal parsing is superlinear
+                    self.charge(len(text) * (1 + len(text) // 4000), "num()")
                 if len(text) > 4000 and len(text) <= MAX_INT_DIGITS + 1 and text.lstrip("+-").isdigit():
                     return _with_int_digits(int, text)     # long digit strings (see _int_str)
                 return int(text)
@@ -426,14 +523,16 @@ class Interpreter:
 
         def sqrt(x):
             if need("number", "sqrt", x) < 0:
-                raise KilnRuntimeError(f"sqrt() of negative number {show(x)}")
+                raise KilnRuntimeError(f"sqrt() of negative number {_brief_show(x)}")
             r = x ** 0.5
             return int(r) if isinstance(x, int) and int(r) ** 2 == x else r
 
         def sort_by(xs, key):
             need("list", "sort_by", xs)
-            decorated = [(_sort_key(self.call(key, [x], None), "sort_by"), i, x)
-                         for i, x in enumerate(xs)]
+            keys = [self.call(key, [x], None) for x in xs]
+            if self.steps_left is not None:
+                self.charge_value(keys, "sort_by()", None, sorting=True)
+            decorated = [(_sort_key(k, "sort_by"), i, x) for i, (k, x) in enumerate(zip(keys, xs))]
             try:
                 decorated.sort(key=lambda t: (t[0], t[1]))   # stable
             except TypeError:
@@ -442,6 +541,8 @@ class Interpreter:
 
         def sort(xs):
             need("list", "sort", xs)
+            if self.steps_left is not None:
+                self.charge_value(xs, "sort()", None, sorting=True)
             keys = [_sort_key(x, "sort") for x in xs]
             try:
                 order = sorted(range(len(xs)), key=lambda i: keys[i])
@@ -452,8 +553,12 @@ class Interpreter:
         def index_of(xs, x):
             """Position of a substring in a string, or of an item in a list; nil if absent."""
             if isinstance(xs, str):
+                if self.steps_left is not None:
+                    self.charge(len(xs), "index_of()")
                 i = xs.find(need("string", "index_of", x))
                 return i if i >= 0 else None
+            if self.steps_left is not None:
+                self.charge_value([xs, x], "index_of()")
             for i, item in enumerate(need("list", "index_of", xs)):
                 if _eq(item, x):
                     return i
@@ -481,9 +586,11 @@ class Interpreter:
             return True
 
         def assert_eq(actual, expected, label=None):
+            if self.steps_left is not None:
+                self.charge_value([actual, expected], "assert_eq()")
             if not _eq(actual, expected):
                 what = f"{label}: " if label is not None else ""
-                error(f"{what}expected {repr_(expected)}, got {repr_(actual)}")
+                error(f"{what}expected {_brief(expected)}, got {_brief(actual)}")
             return True
 
         def test(name, f):
@@ -503,7 +610,7 @@ class Interpreter:
             "trim": text("trim", str.strip),
             "starts_with": text("starts_with", str.startswith),
             "ends_with": text("ends_with", str.endswith),
-            "replace": text("replace", str.replace),
+            "replace": replace,
             "repeat": repeat,
             "index_of": index_of,
             # numbers
@@ -519,9 +626,9 @@ class Interpreter:
             "has": lambda m, k: _key(k) in need_map("has", m),
             "remove": remove,
             "print": print_, "len": len_, "push": push, "range": range_,
-            "type": type_name, "str": show, "pop": lambda l: l.pop(),
+            "type": type_name, "str": self.show, "pop": lambda l: l.pop(),
         }
-        builtins.update(host_builtins(self.host, need, show, KilnRuntimeError))
+        builtins.update(host_builtins(self.host, need, self.show, KilnRuntimeError, self.charge))
         builtins.update(self._eval_builtins(need))
         for name, f in builtins.items():
             self.builtins.define(name, Builtin(name, f))
@@ -574,9 +681,16 @@ class Interpreter:
                 return r.value
             except (_BreakSignal, _ContinueSignal) as sig:
                 raise _stray(sig) from None
+            except RecursionError:
+                raise KilnRuntimeError(_TOO_DEEP) from None
             finally:                              # an outer budget pays for what this eval used
                 used = 0 if budget is None else budget - self.steps_left
                 self.steps_left = None if saved is None else saved - used
+
+        def repr_metered(v):
+            if self.steps_left is not None:
+                self.charge_value(v, "repr()")
+            return repr_(v)
 
         def capture(f, *args):
             """Call f(...args) with print() collected instead of shown (turn 17).
@@ -592,7 +706,41 @@ class Interpreter:
                 self.output = saved
 
         return {"context": context_builtin(self.builtins, frozenset(CAPABILITIES), None).func,
-                "eval": eval_, "repr": repr_, "capture": capture}
+                "eval": eval_, "repr": repr_metered, "capture": capture}
+
+    # Builtins that charge for their output themselves, up front (turn 19).
+    _PRECHARGED = frozenset({"range", "repeat", "join", "replace", "str", "repr", "print", "eprint"})
+
+    def _charge_output(self, builtin, args, result, line):
+        """A builtin that builds a new string/list/map pays its length (turn 20).
+
+        Its input was paid for when it was built, but a loop can redo a linear
+        builtin on it (split(s, "") 40,000 times) for quadratic total work. A
+        builtin handing back one of its arguments (push, a no-op slice) pays
+        nothing, so a push loop stays linear."""
+        if result.__class__ in (str, list, dict) and builtin.name not in self._PRECHARGED:
+            if not any(result is a for a in args):
+                self.charge(len(result), f"{builtin.name}()", line)
+
+    def charge_value(self, v, what, line=None, sorting=False):
+        """Charge for the work of showing or comparing `v` (see _measure).
+        Sorting compares each item about log2(n) times, so it costs that much more."""
+        if self.steps_left is not None:
+            left = max(self.steps_left, 0)
+            factor = max(1, len(v).bit_length()) if sorting else 1
+            self.charge(_measure(v, left // factor + 1) * factor, what, line)
+
+    def show(self, v):
+        """show(v), charged in a step-limited eval (shared sub-values can make
+        a value of a few steps print as gigabytes; big integers convert to
+        decimal in superlinear time)."""
+        if self.steps_left is not None:
+            if v.__class__ in (list, dict):
+                self.charge_value(v, "showing a value")
+            elif v.__class__ is int and not -_BIG_SHOW < v < _BIG_SHOW:
+                bits = v.bit_length()
+                self.charge(bits // 64 * (1 + bits // 16_384), "showing a big integer")
+        return show(v)
 
     def charge(self, n, what, line=None):
         """Allocation in a step-limited eval(): building n items costs n steps.
@@ -630,6 +778,8 @@ class Interpreter:
             raise _stray(sig) from None
         except _ReturnSignal as r:   # top-level return ends the program
             return r.value
+        except RecursionError:
+            raise KilnRuntimeError(_TOO_DEEP) from None
         finally:
             if me:
                 self.loading.remove(me)
@@ -683,7 +833,7 @@ class Interpreter:
 
     def call(self, callee, args, line):
         if not isinstance(callee, (Function, Builtin)):
-            raise KilnRuntimeError.at(line, f"{show(callee)} is not callable")
+            raise KilnRuntimeError.at(line, f"{_brief_show(callee)} is not callable")
         if self.depth >= MAX_DEPTH:
             raise KilnRuntimeError.at(line, f"stack overflow: more than {MAX_DEPTH} nested calls"
                                             f" (runaway recursion in {callee.name}?)")
@@ -694,7 +844,10 @@ class Interpreter:
         if prof is not None:
             prof.enter(callee)
         try:
-            return callee(*args)
+            result = callee(*args)
+            if self.steps_left is not None and callee.__class__ is Builtin:
+                self._charge_output(callee, args, result, line)
+            return result
         except KilnError as e:
             # Errors raised without a position (arity, builtins) point at the
             # call site; every user function the error passes through adds a frame.
@@ -703,6 +856,11 @@ class Interpreter:
             if isinstance(callee, Function):
                 e.trace.append(Frame(callee.name, line))
             raise
+        except RecursionError:
+            # Deeply nested data (30,000 levels of [[[...]]]) exhausts Python's
+            # stack in show/==/sort; Kiln recursion is stopped earlier by
+            # MAX_DEPTH. Either way it becomes a Kiln error that `try` can catch.
+            raise KilnRuntimeError.at(line, _TOO_DEEP) from None
         except TypeError as e:
             if isinstance(callee, Builtin):
                 raise KilnRuntimeError.at(line, _builtin_type_error(callee, args, e)) from None
@@ -764,17 +922,17 @@ def error_value(e):
 
 def _sandbox_options(opts):
     if not isinstance(opts, dict):
-        raise KilnRuntimeError(f"context() options must be a map like %{{allow: [\"files\"], steps: 10000}}, got {repr_(opts)}")
+        raise KilnRuntimeError(f"context() options must be a map like %{{allow: [\"files\"], steps: 10000}}, got {_brief(opts)}")
     unknown = set(opts) - {"allow", "steps"}
     if unknown:
-        raise KilnRuntimeError(f"context(): unknown option {repr_(sorted(map(str, unknown))[0])} (use allow, steps)")
+        raise KilnRuntimeError(f"context(): unknown option {_brief(sorted(map(str, unknown))[0])} (use allow, steps)")
     allow = opts.get("allow", [])
     if not isinstance(allow, list) or any(g not in CAPABILITIES for g in allow):
         groups = ", ".join(CAPABILITIES)
-        raise KilnRuntimeError(f"context(): allow must list capabilities from: {groups}; got {repr_(allow)}")
+        raise KilnRuntimeError(f"context(): allow must list capabilities from: {groups}; got {_brief(allow)}")
     steps = opts.get("steps")
     if steps is not None and (isinstance(steps, bool) or not isinstance(steps, int) or steps < 1):
-        raise KilnRuntimeError(f"context(): steps must be a positive integer, got {repr_(steps)}")
+        raise KilnRuntimeError(f"context(): steps must be a positive integer, got {_brief(steps)}")
     return frozenset(allow), steps
 
 
@@ -826,7 +984,7 @@ def _sort_key(v, who):
         return v
     if isinstance(v, list):
         return tuple(_sort_key(x, who) for x in v)
-    raise KilnRuntimeError(f"{who}(): can't order {type_name(v)} {repr_(v)}")
+    raise KilnRuntimeError(f"{who}(): can't order {type_name(v)} {_brief(v)}")
 
 
 def _eq(a, b):

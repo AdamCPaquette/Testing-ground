@@ -59,7 +59,7 @@ class Host:
         self.stderr.flush()
 
 
-def builtins(host, need, show, KilnRuntimeError):
+def builtins(host, need, show, KilnRuntimeError, charge=lambda n, what: None):
     """The I/O builtins, bound to one Host. `need` is the interpreter's type checker."""
 
     def _fail(name, path, e):
@@ -107,7 +107,9 @@ def builtins(host, need, show, KilnRuntimeError):
         return os.path.exists(need("string", "exists", path))
 
     def eprint(*args):
-        host.error_line(" ".join(show(a) for a in args))
+        line = " ".join(show(a) for a in args)
+        charge(len(line), "eprint()")
+        host.error_line(line)
         return None
 
     def exit_(code=0):

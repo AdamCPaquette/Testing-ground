@@ -282,7 +282,9 @@ class Checker:
     def visit_Assign(self, n, scope):
         self.visit(n.value, scope)
         decl = self.lookup(scope, n.name, n.line, verb="assign")
-        if decl:
+        if decl and decl.kind == "global":
+            self.report("error", f"cannot assign to builtin '{n.name}' (use let to shadow it)", n.line)
+        elif decl:
             decl.reassigned = True
 
     def visit_Let(self, n, scope):
@@ -456,12 +458,15 @@ def check(src, file="<input>"):
     """Return a sorted list of Diagnostics for `src` (a syntax error is one diagnostic)."""
     try:
         tree = parse(src, file)
+        c = Checker(file)
+        c.program(tree)
     except KilnSyntaxError as e:
         d = Diagnostic("error", e.msg, e.pos)
         d.kind = "syntax error"
         return [d]
-    c = Checker(file)
-    c.program(tree)
+    except RecursionError:                    # e.g. 5,000 nested parentheses (turn 20)
+        from .interpreter import _TOO_DEEP
+        return [Diagnostic("error", _TOO_DEEP)]
     return c.diags
 
 

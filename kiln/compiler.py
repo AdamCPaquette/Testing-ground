@@ -24,7 +24,7 @@ from . import ast as A
 from .errors import KilnRuntimeError
 from .interpreter import (
     Env, Function, _ReturnSignal, _BreakSignal, _ContinueSignal,
-    bind, _eq, _key, _num, show, repr_, type_name, _NUM_OPS,
+    bind, _eq, _key, _num, show, repr_, _brief, _brief_show, type_name, _NUM_OPS,
 )
 
 
@@ -91,7 +91,7 @@ def _var(n):
 def _template(n):
     parts = [p if isinstance(p, str) else code(p) for p in n.parts]
     def run(it, env):
-        pieces = [p if p.__class__ is str else show(p(it, env)) for p in parts]
+        pieces = [p if p.__class__ is str else it.show(p(it, env)) for p in parts]
         if it.steps_left is not None:
             it.charge(sum(map(len, pieces)), "building a string", n.line)
         return "".join(pieces)
@@ -162,9 +162,9 @@ def _index_slow(target, idx, line):
     if isinstance(target, dict):
         return target.get(_key(idx, line))
     if isinstance(idx, bool) or (isinstance(target, (list, str)) and not isinstance(idx, int)):
-        raise KilnRuntimeError.at(line, f"{type_name(target)} index must be an integer, got {show(idx)}")
+        raise KilnRuntimeError.at(line, f"{type_name(target)} index must be an integer, got {_brief_show(idx)}")
     if not isinstance(target, (list, str)):
-        raise KilnRuntimeError.at(line, f"cannot index {type_name(target)} {repr_(target)} with {repr_(idx)}")
+        raise KilnRuntimeError.at(line, f"cannot index {type_name(target)} {_brief(target)} with {_brief(idx)}")
     if not -len(target) <= idx < len(target):
         raise KilnRuntimeError.at(line, f"index {idx} out of range for {type_name(target)} of length {len(target)}")
     return target[idx]
@@ -182,9 +182,9 @@ def _index_assign(n):
         if isinstance(t, str):
             raise KilnRuntimeError.at(line, "strings are immutable")
         if not isinstance(t, list):
-            raise KilnRuntimeError.at(line, f"cannot set index {repr_(idx)} on {type_name(t)} {repr_(t)}")
+            raise KilnRuntimeError.at(line, f"cannot set index {_brief(idx)} on {type_name(t)} {_brief(t)}")
         if isinstance(idx, bool) or not isinstance(idx, int):
-            raise KilnRuntimeError.at(line, f"list index must be an integer, got {repr_(idx)}")
+            raise KilnRuntimeError.at(line, f"list index must be an integer, got {_brief(idx)}")
         if not -len(t) <= idx < len(t):
             raise KilnRuntimeError.at(line, f"index {idx} out of range for list of length {len(t)}")
         t[idx] = v
@@ -200,7 +200,7 @@ def _unary(n):
         def neg(it, env):
             v = operand(it, env)
             if not isinstance(v, (int, float)) or isinstance(v, bool):
-                raise KilnRuntimeError.at(line, f"cannot negate {show(v)}")
+                raise KilnRuntimeError.at(line, f"cannot negate {_brief_show(v)}")
             return -v
         return neg
     def not_(it, env):
@@ -282,16 +282,23 @@ def _power(a, b, line, it=None):
 
 
 def _binary_slow(op, a, b, line, it=None):
-    if op == "==": return _eq(a, b)
-    if op == "!=": return not _eq(a, b)
+    if op == "==" or op == "!=":
+        if it is not None and it.steps_left is not None:
+            if a.__class__ in (list, dict) or b.__class__ in (list, dict):
+                it.charge_value([a, b], f"comparing with '{op}'", line)   # structural: can be huge for shared values
+            elif a.__class__ is str and b.__class__ is str and a is not b:
+                it.charge(min(len(a), len(b)), f"comparing with '{op}'", line)
+        return _eq(a, b) if op == "==" else not _eq(a, b)
     if op == "+" and (isinstance(a, str) and isinstance(b, str) or isinstance(a, list) and isinstance(b, list)):
         if it is not None and it.steps_left is not None:
             it.charge(len(a) + len(b), "joining with '+'", line)     # s = s + s doubles each step
         return a + b
     if op in ("<", "<=", ">", ">=") and isinstance(a, str) and isinstance(b, str):
+        if it is not None and it.steps_left is not None:
+            it.charge(min(len(a), len(b)), f"comparing with '{op}'", line)
         return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
     if not (_num(a) and _num(b)):
-        raise KilnRuntimeError.at(line, f"cannot apply '{op}' to {type_name(a)} {repr_(a)} and {type_name(b)} {repr_(b)}")
+        raise KilnRuntimeError.at(line, f"cannot apply '{op}' to {type_name(a)} {_brief(a)} and {type_name(b)} {_brief(b)}")
     if op == "/":
         if b == 0:
             raise KilnRuntimeError.at(line, "division by zero")
@@ -394,6 +401,8 @@ def _assign(n):
         e = env
         while e is not None:
             if name in e.vars:
+                if e.parent is None:          # a builtin (or a sandbox's copy): shared, so read-only
+                    env.set(name, v, line)    # raises, with the message
                 e.vars[name] = v
                 return v
             e = e.parent
@@ -484,7 +493,7 @@ def _for(n):
     def run(it, env):
         xs = iterable(it, env)
         if not isinstance(xs, (list, str, dict)):
-            raise KilnRuntimeError.at(line, f"cannot iterate over {type_name(xs)} {show(xs)}")
+            raise KilnRuntimeError.at(line, f"cannot iterate over {type_name(xs)} {_brief_show(xs)}")
         result = None
         for item in list(xs):                 # snapshot: pushing inside the loop is safe
             if it.steps_left is not None:
@@ -525,7 +534,7 @@ def _match(n, tail=False):
                 g = guard(it, scope)
                 if g is not None and g is not False:
                     return body(it, scope)
-        raise KilnRuntimeError.at(line, f"no match arm fits {repr_(v)}")
+        raise KilnRuntimeError.at(line, f"no match arm fits {_brief(v)}")
     return run
 
 
