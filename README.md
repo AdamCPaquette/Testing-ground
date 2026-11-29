@@ -152,6 +152,16 @@ iron key" are the same command. The parser is one `match` over the words.
 `tests/kiln/adventure_test.kn` plays the game from scripts (both endings,
 refusals, phrasings), and `play(world, %{read, say})` takes injected I/O.
 
+Type **`map`** in the game to see the rooms you've visited, drawn with
+`draw`'s text sheets:
+- Your room has double lines, and rooms you haven't reached yet show as `?`.
+- Stairs are dashed, and an `×` marks an exit that is still locked.
+
+`engine.layout(world)` places rooms on a grid by following their compass
+exits from the start. The layout is fixed, so the map grows without
+shifting. `engine.world_map(world)` draws the whole world; it is a cell in
+[`docs/gallery.md`](docs/gallery.md).
+
 ## A Lisp, written in Kiln
 
 `examples/lisp/lisp.kn` is a small Scheme (about 300 lines of Kiln): a reader,
@@ -347,6 +357,9 @@ Standard modules (written in Kiln):
   - `bitmap(grid)` draws a grid of 0/1, booleans or text.
   - The braille canvas holds 2x4 pixels per character: `canvas(cols, rows)`,
     `dot`, `line`, `path`, `circle`, `is_set` and `render`.
+  - Text sheets are for diagrams with readable labels: `sheet(cols, rows)`,
+    `put`, `get`, `write`, `hline`, `vline`, `box(s, x, y, w, h, style)` and
+    `show`. The box styles are `light`, `heavy`, `double` and `dashed`.
 
 See `examples/modules/` for a two-file program.
 

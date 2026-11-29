@@ -212,3 +212,79 @@ let scatter = fn(points, cols, rows) {
   }
   render(c)
 }
+
+# -- text sheets (turn 24) -------------------------------------------------------
+#
+# A sheet is a grid of single characters, for diagrams that need readable text:
+# boxes, labels and connecting lines. Coordinates are character cells, (0, 0)
+# top-left; anything off the sheet is clipped.
+#
+#   let s = draw.sheet(20, 3)
+#   draw.box(s, 0, 0, 9, 3, "light")         # styles: light, heavy, double, dashed
+#   draw.write(s, 2, 1, "hello")
+#   draw.hline(s, 9, 1, 4, "─")
+#   print(draw.show(s))                       # trailing spaces are trimmed
+
+let sheet = fn(cols, rows) {
+  if cols < 1 or rows < 1 { error("draw.sheet: size must be at least 1x1, got {cols}x{rows}") }
+  %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " "))}
+}
+
+let put = fn(s, x, y, ch) {
+  if x >= 0 and y >= 0 and x < s.cols and y < s.rows { s.cells[y][x] = ch }
+  s
+}
+
+let get = fn(s, x, y) -> if x >= 0 and y >= 0 and x < s.cols and y < s.rows { s.cells[y][x] } else { nil }
+
+let write = fn(s, x, y, text) {
+  for [i, ch] in enumerate(chars(text)) { put(s, x + i, y, ch) }
+  s
+}
+
+let hline = fn(s, x, y, n, ch) {
+  for i in range(n) { put(s, x + i, y, ch) }
+  s
+}
+
+let vline = fn(s, x, y, n, ch) {
+  for i in range(n) { put(s, x, y + i, ch) }
+  s
+}
+
+let BOX_STYLES = %{
+  light: ["┌", "┐", "└", "┘", "─", "│"],
+  heavy: ["┏", "┓", "┗", "┛", "━", "┃"],
+  double: ["╔", "╗", "╚", "╝", "═", "║"],
+  dashed: ["┌", "┐", "└", "┘", "╌", "╎"],
+}
+
+# A w x h box outline (w, h >= 2) with its top-left corner at (x, y).
+let box = fn(s, x, y, w, h, style) {
+  let parts = BOX_STYLES[style]
+  if parts == nil { error("draw.box: unknown style {repr(style)}; try one of {join(keys(BOX_STYLES), ", ")}") }
+  if w < 2 or h < 2 { error("draw.box: a box is at least 2x2, got {w}x{h}") }
+  let [tl, tr, bl, br, horiz, vert] = parts
+  hline(s, x + 1, y, w - 2, horiz)
+  hline(s, x + 1, y + h - 1, w - 2, horiz)
+  vline(s, x, y + 1, h - 2, vert)
+  vline(s, x + w - 1, y + 1, h - 2, vert)
+  put(s, x, y, tl)
+  put(s, x + w - 1, y, tr)
+  put(s, x, y + h - 1, bl)
+  put(s, x + w - 1, y + h - 1, br)
+}
+
+let _rstrip = fn(chs) {
+  let n = len(chs)
+  while n > 0 and chs[n - 1] == " " { n = n - 1 }
+  join(slice(chs, 0, n), "")
+}
+
+# The sheet as text, without trailing spaces or trailing blank lines.
+let show = fn(s) {
+  let rows = map(s.cells, _rstrip)
+  let n = len(rows)
+  while n > 0 and rows[n - 1] == "" { n = n - 1 }
+  join(slice(rows, 0, n), "\n")
+}

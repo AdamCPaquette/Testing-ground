@@ -30,6 +30,7 @@ let JOINERS = ["on", "with", "in", "into", "to", "onto", "under"]
 let new_game = fn(world) -> %{
   world,
   room: world.start,
+  visited: [world.start],
   inventory: [],
   # Each room's items are copied, so a game never edits the world it came from.
   items: from_entries(entries(world.rooms) |> map(fn([id, r]) -> [id, [...(r.items or [])]])),
@@ -98,19 +99,19 @@ let _phrases = fn(words) {
 
 # -- commands --------------------------------------------------------------------------
 
+let _enter = fn(g, to) {
+  g.room = to
+  if not contains(g.visited, to) { push(g.visited, to) }
+  describe_room(g)
+}
+
 let _go = fn(g, dir) {
   let exit = g.world.rooms[g.room].exits[dir]
   match exit {
     nil -> "You can't go {dir} from here."
     %{needs, refuse} if not flag(g, needs) -> refuse
-    %{to} -> {
-      g.room = to
-      describe_room(g)
-    }
-    to -> {
-      g.room = to
-      describe_room(g)
-    }
+    %{to} -> _enter(g, to)
+    to -> _enter(g, to)
   }
 }
 
@@ -151,7 +152,7 @@ let _apply = fn(g, verb, ids) {
   }
 }
 
-let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), use <thing> on <thing>, and other verbs like open, light or put. Type quit to stop."
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, and other verbs like open, light or put. Type quit to stop."
 
 # One command in, one reply out.
 let step = fn(g, line) {
@@ -164,6 +165,7 @@ let step = fn(g, line) {
     ["help"] | ["?"] -> HELP
     ["inventory"] | ["i"] | ["inv"] ->
       if g.inventory == [] { "You are empty-handed." } else { "You are carrying {_list_names(g, g.inventory)}." }
+    ["map"] | ["m"] -> map_of(g)
     ["quit"] | ["q"] -> finish(g, "You put down your tools and go home.")
     ["go", dir] | [dir] if has(DIRECTIONS, dir) -> _go(g, DIRECTIONS[dir])
     ["go", ..._] -> "Go where?"
@@ -187,10 +189,110 @@ let step = fn(g, line) {
   }
 }
 
+# -- the map (turn 24) ---------------------------------------------------------------
+#
+# Rooms are laid out on a grid by walking exits from the start room: north is
+# up the page, east is right, and up/down are drawn like north/south. A room
+# whose natural spot is taken goes further along the same direction. The
+# layout depends only on the world, so the map never shifts as you explore.
+
+let _draw = import "draw"
+let _STEP = %{north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0], up: [0, -1], down: [0, 1]}
+let _target = fn(exit) -> if type(exit) == "map" { exit.to } else { exit }
+
+# %{room_id: [col, row]} with the top-left room at [0, 0].
+let layout = fn(world) {
+  let pos = %{}
+  let taken = %{}
+  let place_at = fn(id, x, y) {
+    pos[id] = [x, y]
+    taken["{x},{y}"] = id
+  }
+  place_at(world.start, 0, 0)
+  let queue = [world.start]
+  let i = 0
+  while i < len(queue) {
+    let id = queue[i]
+    i = i + 1
+    let [x, y] = pos[id]
+    for [dir, exit] in entries(world.rooms[id].exits) {
+      let to = _target(exit)
+      if not has(pos, to) {
+        let [dx, dy] = _STEP[dir] or [1, 1]
+        let k = 1
+        while has(taken, "{x + k * dx},{y + k * dy}") { k = k + 1 }
+        place_at(to, x + k * dx, y + k * dy)
+        push(queue, to)
+      }
+    }
+  }
+  let x0 = min(map(values(pos), fn([x, _y]) -> x))
+  let y0 = min(map(values(pos), fn([_x, y]) -> y))
+  map_values(pos, fn([x, y]) -> [x - x0, y - y0])
+}
+
+# Draw the rooms in `known` (plus a "?" for each room one exit beyond them),
+# with the player's room in double lines. Stairs (up/down) are dashed, and an
+# exit that is still locked has an × on it.
+let draw_map = fn(g, known) {
+  let world = g.world
+  let pos = layout(world)
+  let unknown = flat_map(known, fn(id) -> values(world.rooms[id].exits) |> map(_target))
+    |> filter(fn(id) -> not contains(known, id)) |> uniq
+  let shown = [...known, ...unknown]
+  let bw = max(map(values(world.rooms), fn(r) -> len(r.name))) + 4
+  let [bh, gx, gy] = [3, 5, 3]
+  # Crop to the rooms shown, so a small map doesn't float in empty space.
+  let c0 = min(map(shown, fn(id) -> pos[id][0]))
+  let r0 = min(map(shown, fn(id) -> pos[id][1]))
+  let at = fn(id) -> [(pos[id][0] - c0) * (bw + gx), (pos[id][1] - r0) * (bh + gy)]
+  let cols = max(map(shown, fn(id) -> at(id)[0])) + bw
+  let rows = max(map(shown, fn(id) -> at(id)[1])) + bh
+  let s = _draw.sheet(cols, rows)
+  let locks = []    # drawn after every line, so a two-way exit can't hide one
+  for id in known {
+    for [dir, exit] in entries(world.rooms[id].exits) {
+      let to = _target(exit)
+      let stairs = dir == "up" or dir == "down"
+      let locked = type(exit) == "map" and not flag(g, exit.needs)
+      let [ax, ay] = at(id)
+      let [bx, by] = at(to)
+      if ay == by and ax != bx {
+        let [left, right] = if ax < bx { [ax, bx] } else { [bx, ax] }
+        let y = ay + 1
+        _draw.hline(s, left + bw, y, right - left - bw, if stairs { "╌" } else { "─" })
+        if locked { push(locks, [left + bw + gx // 2, y]) }
+      } else if ax == bx and ay != by {
+        let [top, bottom] = if ay < by { [ay, by] } else { [by, ay] }
+        let x = ax + bw // 2
+        _draw.vline(s, x, top + bh, bottom - top - bh, if stairs { "╎" } else { "│" })
+        if locked { push(locks, [x, top + bh + gy // 2]) }
+      }
+    }
+  }
+  for [x, y] in locks { _draw.put(s, x, y, "×") }
+  for id in shown {
+    let [x, y] = at(id)
+    let name = if contains(known, id) { world.rooms[id].name } else { "?" }
+    let style = if id == g.room { "double" } else if contains(known, id) { "light" } else { "dashed" }
+    _draw.box(s, x, y, bw, bh, style)
+    _draw.write(s, x + (bw - len(name)) // 2, y + 1, name)
+  }
+  _draw.show(s)
+}
+
+# The `map` command: the rooms you have visited.
+let map_of = fn(g) -> draw_map(g, g.visited)
+
+# The whole world, as if every room were known (for docs and testing).
+let world_map = fn(world) -> draw_map(new_game(world), keys(world.rooms))
+
 # -- playing ---------------------------------------------------------------------------
 
-# Word-wrap each paragraph of `text` to `width` columns.
+# Word-wrap each paragraph of `text` to `width` columns. A line that already
+# fits is kept exactly as it is, so a map's spacing survives.
 let wrap = fn(text, width) -> lines(text) |> map(fn(para) {
+  if len(para) <= width { return para }
   let out = []
   let line = ""
   for word in split(para) {

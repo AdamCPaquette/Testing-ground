@@ -107,6 +107,37 @@ class TestDraw(unittest.TestCase):
         self.assertEqual(status, 0, out + err)
 
 
+class TestSheet(unittest.TestCase):
+    """Turn 24: text sheets (boxes, labels, lines) for readable diagrams."""
+
+    def test_boxes_lines_and_labels(self):
+        out = draw('let s = draw.sheet(16, 4)\n'
+                   'draw.box(s, 0, 0, 7, 3, "light")\n'
+                   'draw.write(s, 2, 1, "hi")\n'
+                   'draw.hline(s, 7, 1, 3, "─")\n'
+                   'draw.box(s, 10, 0, 4, 3, "double")\n'
+                   'draw.show(s)')
+        self.assertEqual(out.split("\n"), ["┌─────┐   ╔══╗", "│ hi  │───║  ║", "└─────┘   ╚══╝"])
+
+    def test_clipping_and_trimming(self):
+        out = draw('let s = draw.sheet(4, 3)\ndraw.write(s, 2, 0, "abcdef")\n'
+                   'draw.vline(s, 0, -1, 9, "|")\ndraw.put(s, 9, 9, "x")\ndraw.show(s)')
+        self.assertEqual(out, "| ab\n|\n|")
+        self.assertEqual(draw("draw.show(draw.sheet(3, 3))"), "")
+        self.assertEqual(draw('let s = draw.sheet(2, 2)\ndraw.put(s, 1, 0, "q")\n[draw.get(s, 1, 0), draw.get(s, 5, 0)]'),
+                         ["q", None])
+
+    def test_box_styles_and_errors(self):
+        self.assertEqual(draw('draw.show(draw.box(draw.sheet(3, 3), 0, 0, 3, 3, "heavy"))'), "┏━┓\n┃ ┃\n┗━┛")
+        self.assertEqual(draw('draw.show(draw.box(draw.sheet(2, 2), 0, 0, 2, 2, "dashed"))'), "┌┐\n└┘")
+        with self.assertRaisesRegex(KilnRuntimeError, "unknown style"):
+            draw('draw.box(draw.sheet(3, 3), 0, 0, 3, 3, "wavy")')
+        with self.assertRaisesRegex(KilnRuntimeError, "at least 2x2"):
+            draw('draw.box(draw.sheet(3, 3), 0, 0, 1, 3, "light")')
+        with self.assertRaisesRegex(KilnRuntimeError, "at least 1x1"):
+            draw("draw.sheet(0, 1)")
+
+
 class TestGallery(unittest.TestCase):
     def test_docs_gallery_is_up_to_date(self):
         cwd = os.getcwd()

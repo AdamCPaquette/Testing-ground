@@ -104,3 +104,58 @@ test("wrap keeps paragraphs and fits the width", fn() {
   assert_eq(text, "one two\nthree four\nfive six\nseven")
   assert(all(lines(engine.wrap(world.intro, 30)), fn(l) -> len(l) <= 30))
 })
+
+# -- turn 24: the map ---------------------------------------------------------
+
+test("layout follows the compass from the start room", fn() {
+  let pos = engine.layout(world)
+  assert_eq(pos.shed, [0, 0])
+  assert_eq(pos.yard, [0, 1])
+  assert_eq(pos.studio, [0, 2])
+  assert_eq(pos.glaze_room, [1, 2])
+  assert_eq(pos.cellar, [0, 3])      # down is drawn like south
+})
+
+test("layout steps past a taken spot, and never moves", fn() {
+  let tiny = %{start: "a", rooms: %{
+    a: %{name: "A", exits: %{east: "b", down: "c"}},
+    b: %{name: "B", exits: %{west: "a", south: "d"}},
+    c: %{name: "C", exits: %{up: "a", east: "d"}},
+    d: %{name: "D", exits: %{north: "b", west: "c"}},
+  }}
+  assert_eq(engine.layout(tiny), %{a: [0, 0], b: [1, 0], c: [0, 1], d: [1, 1]})
+  let crowded = %{start: "a", rooms: %{
+    a: %{name: "A", exits: %{east: "b", north: "c"}},
+    b: %{name: "B", exits: %{north: "c2"}},
+    c: %{name: "C", exits: %{east: "c3"}},
+    c2: %{name: "C2", exits: %{}},
+    c3: %{name: "C3", exits: %{}},
+  }}
+  let pos = engine.layout(crowded)
+  assert_eq([pos.c2, pos.c3], [[1, 0], [2, 0]])   # c3 slid past c2
+})
+
+test("the map shows where you've been, and ? beyond", fn() {
+  let [g, replies] = script(["map", "e", "m"])
+  let first = lines(replies[0])
+  assert_eq(len(first), 15)                       # three rooms stacked: 3 boxes + 2 gaps of 3 rows
+  assert(contains_text(replies[0], "║   The Studio   ║"))
+  assert(not contains_text(replies[0], "Yard"))
+  assert_eq(count(chars(replies[0]), fn(c) -> c == "?"), 3)
+  assert(contains_text(replies[2], "║ The Glaze Room ║"), replies[2])   # you are here
+  assert(contains_text(replies[2], "│   The Studio   │"))
+  assert_eq(g.visited, ["studio", "glaze_room"])
+})
+
+test("the map marks locks until they open", fn() {
+  let crosses = fn(text) -> count(chars(text), fn(c) -> c == "×")
+  assert_eq(crosses(engine.world_map(world)), 2)  # the trapdoor and the shed
+  let [_g, replies] = script(["take lamp", "e", "take matches", "light lamp", "w", "map"])
+  assert_eq(crosses(replies[-1]), 0)              # the lamp is lit; the shed is out of sight
+  assert(contains_text(replies[-1], "╎"))         # stairs are dashed
+})
+
+test("visited rooms are remembered once each", fn() {
+  let [g, _r] = script(["e", "w", "e", "w", "n"])
+  assert_eq(g.visited, ["studio", "glaze_room", "yard"])
+})

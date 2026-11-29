@@ -221,6 +221,44 @@ for r in range(len(pictures[0])) {
 ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠉⠁⠀
 ```
 
+## Mapping an adventure
+
+The text-adventure engine in `examples/adventure/` lays rooms out on a grid
+by following their compass exits, then draws them on a text `sheet` with
+boxes and lines. This is the whole of *The Last Firing*. Dashed lines are
+stairs, and × marks an exit that is still locked. In the game, the `map`
+command draws only the rooms you've visited, with `?` for the ones beyond.
+
+```kiln
+let engine = import "../examples/adventure/engine"
+let %{world} = import "../examples/adventure/game"
+print(engine.world_map(world))
+```
+
+```text
+┌────────────────┐
+│ The Kiln Shed  │
+└────────────────┘
+         │
+         ×
+         │
+┌────────────────┐
+│    The Yard    │
+└────────────────┘
+         │
+         │
+         │
+╔════════════════╗     ┌────────────────┐
+║   The Studio   ║─────│ The Glaze Room │
+╚════════════════╝     └────────────────┘
+         ╎
+         ×
+         ╎
+┌────────────────┐
+│   The Cellar   │
+└────────────────┘
+```
+
 ## A random walk
 
 A thousand steps with a seeded generator, as a sparkline of every 20th

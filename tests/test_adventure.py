@@ -54,5 +54,12 @@ class TestAdventure(unittest.TestCase):
         self.assertEqual(out.count("The Studio"), 2)
 
 
+    def test_map_survives_word_wrapping(self):
+        # Turn 24: play() wraps replies, but lines that fit are kept verbatim.
+        status, out, _ = play("map\n")
+        self.assertEqual(status, 0)
+        self.assertIn("║   The Studio   ║─────╎       ?        ╎", out)
+        self.assertIn("\n         ×\n", out)
+
 if __name__ == "__main__":
     unittest.main()
