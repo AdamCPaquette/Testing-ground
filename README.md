@@ -597,7 +597,16 @@ A test makes sure the checker is right about names:
 runs and requires `kiln check` to report a scope error exactly when running
 the program hits one, with no false alarms and nothing missed. Its first run
 found the too-early call, which the checker had been missing (17 of 3,000
-programs). The exit status is 1 if there are errors. Every `.kn` file in this repo checks
+programs). A second generator does the same for **argument counts**.
+Its programs define, alias (`let g = f`) and shadow functions, and call them
+directly, through pipes and through the prelude. Arity follows the same
+timing as names:
+- With `let f = fn(a) -> a` outside, a function body that calls `f(1)` before
+  its own `let f = fn(a, b)` is calling the outer `f`, and is judged by its
+  arity.
+- A call inside a function, to a name whose meaning depends on when the
+  function runs, is judged at each place the function is called.
+- An alias carries its target's arity. The exit status is 1 if there are errors. Every `.kn` file in this repo checks
 clean, and a test keeps it that way.
 
 Running a file or `-e` snippet checks it first. If there are **errors** (not

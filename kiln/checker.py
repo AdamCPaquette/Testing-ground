@@ -55,6 +55,7 @@ class Decl:
     used: bool = False
     exports: dict = None      # for `let m = import "x"`: export name -> arity or None
     fn: "FnInfo" = None       # for `let f = fn(...)`: what calling f needs (turn 33)
+    alias: "Decl" = None      # for `let g = f`: g has f's arity while f keeps its value (turn 34)
 
 
 @dataclass(eq=False)
@@ -66,6 +67,10 @@ class FnInfo:
     `calls` are the named functions its body calls, followed transitively."""
     needs: list = field(default_factory=list)
     calls: list = field(default_factory=list)
+    # Calls whose target depends on timing (turn 34): (decl, scope, argc, line)
+    # where `decl` is still pending in `scope`, beyond the function boundary,
+    # and an outer definition with a different arity would answer meanwhile.
+    timed: list = field(default_factory=list)
 
 
 @dataclass(eq=False)
@@ -75,6 +80,7 @@ class Scope:
     top: bool = False         # the program's top level: its names are exports, never "unused"
     names: dict = field(default_factory=dict)     # declared so far
     pending: dict = field(default_factory=dict)   # declared later in this block
+    rebinds: set = field(default_factory=set)     # names with two or more `let`s in this block
 
 
 def _root_scope():
@@ -180,6 +186,11 @@ class Checker:
             decl.kind, decl.pos = kind, pos
             if isinstance(pattern, str) and isinstance(value, A.FnLit):
                 decl.arity = (len(value.params),) * 2
+            elif isinstance(pattern, str) and isinstance(value, A.Var):
+                target = self._quiet_lookup(scope, value.name)
+                other, _ = self._fallback(scope, value.name, target) if target else (None, None)
+                if other is None or self._arity(other) == self._arity(target):
+                    decl.alias = target           # else which one it copies depends on timing
             scope.names[n] = decl
             if not scope.top and kind != "param" and not n.startswith("_"):
                 self.locals.append(decl)
@@ -221,6 +232,8 @@ class Checker:
         for stmt in block.body:
             if isinstance(stmt, A.Let):
                 for n in _pattern_names(stmt.name, []):
+                    if n in scope.pending:
+                        scope.rebinds.add(n)
                     scope.pending.setdefault(n, Decl(n, "let"))
 
     # -- walking ---------------------------------------------------------
@@ -271,11 +284,26 @@ class Checker:
             return f"match on line {int(n.line)}"
         return None
 
+    @staticmethod
+    def _arity(decl):
+        """The arity calls to `decl` must match, following `let g = f` aliases;
+        None when unknown (a reassigned name's value can be anything)."""
+        seen = set()
+        while decl is not None and id(decl) not in seen:
+            seen.add(id(decl))
+            if decl.reassigned:
+                return None
+            if decl.alias is None:
+                return decl.arity
+            decl = decl.alias
+        return None
+
     def finish(self):
         for decl, argc, pos in self.calls:
-            if decl.reassigned or decl.arity is None:
+            arity = self._arity(decl)
+            if arity is None:
                 continue
-            lo, hi = decl.arity
+            lo, hi = arity
             if not lo <= argc <= hi:
                 want = str(lo) if lo == hi else f"{lo} to {hi}"
                 s = "" if want == "1" else "s"
@@ -472,7 +500,12 @@ class Checker:
         if isinstance(callee, A.Var):
             decl = self._quiet_lookup(scope, callee.name)
             if decl is not None:
-                self.calls.append((decl, argc, callee.line or pos))
+                if self.fn_stack and self._timed(scope, callee.name, decl):
+                    # Which definition this call meets depends on when the
+                    # function runs, so each call of the function decides.
+                    self.fn_stack[-1].timed.append((callee.name, self._home(scope, decl), argc, callee.line or pos))
+                else:
+                    self.calls.append((decl, argc, callee.line or pos))
                 if self.fn_stack:
                     self.fn_stack[-1].calls.append(decl)
                 self.too_early(decl, scope, callee.line or pos)
@@ -514,6 +547,20 @@ class Checker:
                     through = f" (through {chain})" if len(via) > 1 else ""
                     self.report("error", f"{decl.name}() is called before '{need.name}' is defined: "
                                 f"its body uses '{need.name}' on line {int(use)}{through}", pos)
+            for name, where, argc, use in d.fn.timed:
+                if not runs_now(where):
+                    continue                      # a call inside that activation decides
+                if name in where.names:
+                    met = where.names[name]       # the binding as of this call
+                else:                             # not defined yet: an outer one answers
+                    met = self._quiet_lookup(where.parent, name)
+                    if met is not None and self._timed(where.parent, name, met):
+                        if self.fn_stack:         # still depends on timing: defer outward
+                            self.fn_stack[-1].timed.append((name, self._home(where.parent, met), argc, use))
+                        continue
+                if met is not None and (use, id(met)) not in self.early:
+                    self.early.add((use, id(met)))
+                    self.calls.append((met, argc, use))
             todo.extend((c, via + [c.name]) for c in d.fn.calls)
 
     def _outer(self, scope, name):
@@ -531,13 +578,76 @@ class Checker:
             s = s.parent
         return "defined" if name in _ROOT.names else None
 
-    def _quiet_lookup(self, scope, name):
+    @staticmethod
+    def _home(scope, decl):
+        """The scope that declares `decl`, searching outward from `scope`."""
         s = scope
+        while s is not None:
+            if s.names.get(decl.name) is decl or s.pending.get(decl.name) is decl:
+                return s
+            s = s.parent
+        return None
+
+    def _timed(self, scope, name, decl):
+        """Does which definition a call from `scope` meets depend on timing?
+        True when `decl` lives beyond a function boundary and is either still
+        pending (an outer definition with another arity answers until then)
+        or will be re-declared by a second `let` in its block (turn 34)."""
+        s, crossed = scope, False
+        while s is not None:
+            if s.names.get(name) is decl or s.pending.get(name) is decl:
+                if not crossed:
+                    return False
+                if name in s.rebinds:
+                    return True
+                other, _ = self._fallback(scope, name, decl)
+                return other is not None and self._arity(other) != self._arity(decl)
+            crossed = crossed or s.is_fn
+            s = s.parent
+        return False
+
+    def _fallback(self, scope, name, decl):
+        """When `decl` is a declaration still pending beyond a function
+        boundary, the definition the call reaches if the body runs before it:
+        the next one out, if any. Then which one a call meets depends on
+        timing: the call is judged where the function is called (turn 34; the
+        arity agreement test found this). Returns (fallback, the scope where
+        `decl` is pending), or (None, None) when there's no such case."""
+        s, later, where = scope, False, None
+        while s is not None:
+            if where is not None:
+                if name in s.names:
+                    return s.names[name], where
+                if name in s.pending and later:
+                    return s.pending[name], where
+            elif s.names.get(name) is decl:
+                return None, None                 # defined already: no doubt
+            elif s.pending.get(name) is decl:
+                where = s
+            if s.is_fn:
+                later = True
+            s = s.parent
+        fallback = _ROOT.names.get(name) if where is not None else None
+        return (fallback, where) if fallback is not None else (None, None)
+
+    def _quiet_lookup(self, scope, name):
+        """What `name` means here, as `lookup` resolves it but without reporting.
+
+        Turn 34: a name declared later in a scope that runs *now* isn't
+        defined yet, so the runtime finds an outer one. With `let f` outside
+        and, inside a function, `f(1)` before that function's own `let f`,
+        the call is to the outer `f`. This used to take the nearest
+        declaration, the inner one, and judged the call by the wrong arity.
+        Beyond a function boundary a later declaration is taken, as `lookup`
+        does: by the time the body runs it is usually defined."""
+        s, later = scope, False
         while s is not None:
             if name in s.names:
                 return s.names[name]
-            if name in s.pending:
+            if name in s.pending and later:
                 return s.pending[name]
+            if s.is_fn:
+                later = True
             s = s.parent
         return _ROOT.names.get(name)
 

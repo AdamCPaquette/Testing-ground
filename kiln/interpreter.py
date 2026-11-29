@@ -124,7 +124,8 @@ class Function:
     def __call__(self, *args):
         params = self.node.params
         if len(args) != len(params):
-            raise KilnRuntimeError(f"{self.name}() takes {len(params)} args, got {len(args)}")
+            n = len(params)
+            raise KilnRuntimeError(f"{self.name}() takes {n} arg{'s' * (n != 1)}, got {len(args)}")
         env = Env(self.closure)
         if self.plain is not None:
             env.vars = dict(zip(self.plain, args))
