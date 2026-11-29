@@ -226,15 +226,16 @@ test("the tinderbox left in the boathouse can be shut in too", fn() {
 let firing = (import "../../examples/adventure/game").world
 let fast = fn(g) -> solve.solve_with(g, %{drops: false})
 
-test("every game's shortest best ending, and how far the hints are from it", fn() {
-  # [world, shortest, the hint bot's moves]
-  for [world, shortest, hinted] in [[lighthouse, 12, 12], [telegraph, 15, 17], [firing, 18, 19]] {
+test("every game's shortest best ending, and the hints take it", fn() {
+  # [world, shortest, the hint bot's moves]. Since turn 51 the hints are as
+  # short as the solver's way in every game.
+  for [world, shortest, hinted] in [[lighthouse, 12, 12], [telegraph, 15, 15], [firing, 19, 19]] {
     let %{path, states} = fast(engine.new_game(world))
     assert_eq(len(path), shortest, world.title)
     assert(states < 1000, "{world.title}: {states} states")
     let [g, replies] = play(world, path)
     assert(g.over and contains_text(replies[-1], world.best), replies[-1])
-    # The hints never beat the solver, and stay within 4 moves of it.
+    # The hints never beat the solver (that would be a solver bug).
     let h = engine.new_game(world)
     while not h.over { for c in engine.hint_commands(h) { engine.step(h, c) } }
     assert_eq(h.moves, hinted, world.title)

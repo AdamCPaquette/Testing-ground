@@ -52,8 +52,12 @@ test("each hint is done by its own command, in order", fn() {
   }
 })
 
+# The Snowbound Wire's hints from the telegram on (since turn 51 they start
+# with the cellar trip).
+let FROM_TELEGRAM = %{...GAMES[2], hints: slice(GAMES[2].hints, 2)}
+
 test("hint nudges first, then spells it out, without spending moves", fn() {
-  let g = engine.new_game(GAMES[2])
+  let g = engine.new_game(FROM_TELEGRAM)
   assert_eq(engine.step(g, "hint"), "Hint: Whatever you send, it should carry the telegram. (Ask again for more.)")
   assert_eq(engine.step(g, "hint"), "Hint: Whatever you send, it should carry the telegram. In full: Type `take telegram`.")
   engine.step(g, "take telegram")
@@ -156,7 +160,7 @@ test("from any opening, the hints finish the game or stop at a real dead end", f
 
 test("fetch: a hint fetches what it needs from wherever it was dropped", fn() {
   # The Snowbound Wire: take the telegram, carry it to the cellar and drop it.
-  let g = engine.new_game(GAMES[2])
+  let g = engine.new_game(FROM_TELEGRAM)
   for c in ["take telegram", "d", "drop telegram", "u", "n"] { engine.step(g, c) }
   assert_eq(engine.hint_commands(g), ["south", "down", "take telegram"])
   engine.step(g, "hint")

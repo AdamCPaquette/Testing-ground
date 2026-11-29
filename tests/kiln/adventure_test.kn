@@ -472,3 +472,15 @@ test("map_sheet tags your room, locks, Ash and the unknown", fn() {
   let draw = import "draw"
   assert_eq(engine.draw_map(g, g.visited), draw.show(s))
 })
+
+test("the cellar needs the lit lamp in your hand, not just lit (turn 51)", fn() {
+  # The solver found the lamp could be lit where it stood and the cellar
+  # walked into by its glow from upstairs.
+  let g = engine.new_game(world)
+  let replies = map(["e", "take matches", "w", "light lamp", "d", "take lamp", "d"], fn(c) -> engine.step(g, c))
+  assert(contains_text(replies[3], "lamp catches"), replies[3])
+  assert(contains_text(replies[4], "carry it down"), replies[4])
+  assert_eq(g.room, "cellar")
+  # Unlit, it's the old refusal.
+  assert(contains_text(engine.step(engine.new_game(world), "d"), "Not without a light"))
+})

@@ -139,20 +139,20 @@ let marks = fn(g) -> if flag(g, "capsule_tied") and g.over { [] } else { [["loft
 
 # Hints (turn 45), in the order you need them: `hint` shows the first one not
 # done yet, and spells it out if you ask again.
-# The corn comes before the crowbar (turn 50): they're next door to each
-# other, and the solver showed the old order cost four extra moves going back
-# down for it.
+# The order (turns 50 and 51) is the solver's: the cellar trip first, for the
+# crowbar and the corn next door to each other, then everything upstairs on
+# the way to the loft. 15 moves, the shortest there is.
 let hints = [
+  %{until: fn(g) -> carrying(g, "crowbar") or flag(g, "hatch_open"), fetch: ["crowbar"],
+    say: "The pigeon loft is up through a hatch, and it's frozen shut. Something from the boiler room could lever it."},
+  %{until: fn(g) -> carrying(g, "corn") or flag(g, "pigeon_calm"), fetch: ["corn"],
+    say: "The pigeons are hungry, and there's corn in the cellar."},
   %{until: fn(g) -> carrying(g, "telegram") or flag(g, "capsule_ready"), fetch: ["telegram"],
     say: "Whatever you send, it should carry the telegram."},
   %{until: fn(g) -> carrying(g, "capsule") or flag(g, "capsule_tied"), fetch: ["capsule"],
     say: "A pigeon can't carry a whole form loose. Something in the sorting room is made for it."},
   %{until: "capsule_ready", fetch: ["telegram", "capsule"], do: "put telegram in capsule",
     say: "The telegram would travel better rolled up small."},
-  %{until: fn(g) -> carrying(g, "corn") or flag(g, "pigeon_calm"), fetch: ["corn"],
-    say: "The pigeons are hungry, and there's corn in the cellar."},
-  %{until: fn(g) -> carrying(g, "crowbar") or flag(g, "hatch_open"), fetch: ["crowbar"],
-    say: "The hatch is frozen. Something from the boiler room could lever it."},
   %{until: "hatch_open", fetch: ["crowbar"], at: "sorting", do: "open hatch with crowbar",
     say: "Now for the hatch over the ladder."},
   %{until: "pigeon_calm", fetch: ["corn"], at: "loft", do: "feed pigeon",

@@ -11,7 +11,7 @@
 #
 # World shape:
 #   %{title, intro, start,
-#     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs, refuse}}, items: [id]}},
+#     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs: flag | fn(g), refuse: text | fn(g)}}, items: [id]}},
 #     items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
 #     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}],
 #     flags?: %{name: true}, state?: fn() -> map,
@@ -163,11 +163,24 @@ let _enter = fn(g, to) {
   describe_room(g)
 }
 
+# Whether an exit can be taken now. An exit's `needs` is a flag name, or
+# (turn 51) a test of the game, fn(g) -> bool, for a condition no single
+# flag holds, such as carrying a lit lamp.
+#   let g = engine.new_game(%{start: "a", rooms: %{a: %{exits: %{}}}})
+#   engine.open_exit(g, "b")                                  # -> true
+#   engine.open_exit(g, %{to: "b", needs: "key"})             # -> false
+#   engine.open_exit(g, %{to: "b", needs: fn(g) -> g.moves == 0})   # -> true
+let open_exit = fn(g, exit) -> match exit {
+  %{needs} if type(needs) == "fn" -> needs(g) == true
+  %{needs} -> flag(g, needs)
+  _ -> true
+}
+
 let _go = fn(g, dir) {
   let exit = g.world.rooms[g.room].exits[dir]
   match exit {
     nil -> "You can't go {dir} from here."
-    %{needs, refuse} if not flag(g, needs) -> refuse
+    %{refuse} if not open_exit(g, exit) -> _text(g, refuse)
     %{to} -> _enter(g, to)
     to -> _enter(g, to)
   }
@@ -408,7 +421,7 @@ let map_sheet = fn(g, known) {
       let stairs = like == "up" or like == "down"
       # Only an exit that needs a flag can be locked (turn 44: a map exit
       # with just a layout hint was drawn as locked for ever).
-      let locked = type(exit) == "map" and exit.needs != nil and not flag(g, exit.needs)
+      let locked = not open_exit(g, exit)
       let [ax, ay] = at(id)
       let [bx, by] = at(to)
       if (ay == by or ax == bx) and blocked_between(id, to) {
@@ -683,7 +696,7 @@ let _route = fn(g, from, to) {
     i = i + 1
     if room == to { return how[room] }
     for [way, exit] in entries(g.world.rooms[room].exits) {
-      let open = match exit { %{needs} -> flag(g, needs), _ -> true }
+      let open = open_exit(g, exit)
       let next = _target(exit)
       if open and not has(how, next) {
         how[next] = [...how[room], way]
@@ -699,17 +712,18 @@ let _done = fn(g, h) -> if type(h.until) == "fn" { h.until(g) == true } else { f
 # The first of the world's hints that isn't done yet, or nil.
 #   let telegraph = import "telegraph"
 #   let g = engine.new_game(telegraph.world)
-#   engine.current_hint(g).fetch                # -> ["telegram"]
-#   engine.step(g, "take telegram")
-#   engine.current_hint(g).fetch                # -> ["capsule"]
+#   engine.current_hint(g).fetch                # -> ["crowbar"]
+#   for c in ["d", "e", "take crowbar"] { engine.step(g, c) }
+#   engine.current_hint(g).fetch                # -> ["corn"]
 let current_hint = fn(g) -> find(g.world.hints or [], fn(h) -> not _done(g, h))
 
 # The commands that carry out the current hint from here: the route to its
 # room, then its `do`. nil if there's no hint, or no way there now.
 #   let telegraph = import "telegraph"
 #   let g = engine.new_game(telegraph.world)
-#   engine.step(g, "take telegram")
-#   engine.hint_commands(g)          # -> ["north", "take capsule"]
+#   engine.hint_commands(g)          # -> ["down", "east", "take crowbar"]
+#   for c in ["d", "e", "take crowbar"] { engine.step(g, c) }
+#   engine.hint_commands(g)          # -> ["west", "take corn"]
 let hint_commands = fn(g) {
   let h = current_hint(g)
   if h == nil { return nil }

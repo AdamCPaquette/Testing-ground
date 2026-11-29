@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 34 | 34 |
+| `engine` | 35 | 35 |
 
 ## `engine`
 
@@ -25,7 +25,7 @@ around it with injected input and output.
 World shape:
 ```kiln
 %{title, intro, start,
-  rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs, refuse}}, items: [id]}},
+  rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs: flag | fn(g), refuse: text | fn(g)}}, items: [id]}},
   items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
   rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}],
   flags?: %{name: true}, state?: fn() -> map,
@@ -150,6 +150,18 @@ lines(engine.describe_room(engine.new_game(world)))[-1]   # -> "Exits: north, ea
 ```
 
 ### Commands
+
+#### `engine.open_exit(g, exit)`
+
+Whether an exit can be taken now. An exit's `needs` is a flag name, or
+(turn 51) a test of the game, fn(g) -> bool, for a condition no single
+flag holds, such as carrying a lit lamp.
+```kiln
+let g = engine.new_game(%{start: "a", rooms: %{a: %{exits: %{}}}})
+engine.open_exit(g, "b")                                  # -> true
+engine.open_exit(g, %{to: "b", needs: "key"})             # -> false
+engine.open_exit(g, %{to: "b", needs: fn(g) -> g.moves == 0})   # -> true
+```
 
 #### `engine.HELP`
 
@@ -285,9 +297,9 @@ The first of the world's hints that isn't done yet, or nil.
 ```kiln
 let telegraph = import "telegraph"
 let g = engine.new_game(telegraph.world)
-engine.current_hint(g).fetch                # -> ["telegram"]
-engine.step(g, "take telegram")
-engine.current_hint(g).fetch                # -> ["capsule"]
+engine.current_hint(g).fetch                # -> ["crowbar"]
+for c in ["d", "e", "take crowbar"] { engine.step(g, c) }
+engine.current_hint(g).fetch                # -> ["corn"]
 ```
 
 #### `engine.hint_commands(g)`
@@ -297,8 +309,9 @@ room, then its `do`. nil if there's no hint, or no way there now.
 ```kiln
 let telegraph = import "telegraph"
 let g = engine.new_game(telegraph.world)
-engine.step(g, "take telegram")
-engine.hint_commands(g)          # -> ["north", "take capsule"]
+engine.hint_commands(g)          # -> ["down", "east", "take crowbar"]
+for c in ["d", "e", "take crowbar"] { engine.step(g, c) }
+engine.hint_commands(g)          # -> ["west", "take corn"]
 ```
 
 #### `engine.lost(g)`

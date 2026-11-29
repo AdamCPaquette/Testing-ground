@@ -311,15 +311,22 @@ best ending with `best` (`"THE END (the ship is safe"`).
   | Game | Shortest | Hints | States (no drops / full) |
   |---|---|---|---|
   | The Keeper's Light | 12 | 12 | 75 / 578 |
-  | The Snowbound Wire | 15 | 17 | 231 / 9,879 |
-  | The Last Firing | 18 | 19 | 418 / 23,106 |
+  | The Snowbound Wire | 15 | 15 | 231 / 9,879 |
+  | The Last Firing | 19 | 19 | 333 / — |
 
   A search without drops can find a win but can't prove there is none, so
-  proofs of `lost` still use the full search. The Snowbound Wire saves
-  two moves by packing the telegram without picking up the capsule first,
-  and The Last Firing saves one by lighting the lamp where it stands. The
-  solver also showed The Snowbound Wire's hints fetching the crowbar
-  before the corn next to it; reordered, they went from 21 moves to 17.
+  proofs of `lost` still use the full search. Since turn 51 the hints are
+  as short as the solver's way in every game, and a test holds them to
+  it. Getting there took two fixes:
+  - The Snowbound Wire's hints now do the cellar trip first, for the
+    crowbar and the corn, then everything upstairs on the way to the
+    loft. That took them from 21 moves to 17, then to 15.
+  - The Last Firing had a loophole: the solver lit the lamp where it
+    stood and went down to the cellar by its glow from upstairs. An exit's
+    `needs` can now be a test of the game (`fn(g) -> bool`) as well as a
+    flag, so the trapdoor needs the lit lamp in your hand. Its refusal says
+    so ("You'd need to carry it down"). The shortest win is 19, the same as
+    the hints.
 - `tests/kiln/solve_test.kn` checks the solver, and uses it to check that
   the Keeper's Light's `lost` is exact: no win from a lost state, and a
   win from every state that isn't. The check runs on the boundary cases

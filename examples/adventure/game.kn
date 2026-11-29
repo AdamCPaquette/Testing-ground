@@ -15,8 +15,14 @@ let rooms = %{
     exits: %{
       north: "yard",
       east: "glaze_room",
-      down: %{to: "cellar", needs: "lamp_lit",
-              refuse: "You lift the trapdoor. Below is pitch black, and the steps are steep. Not without a light."},
+      # A lit lamp, in your hand (turn 51: the solver found you could light
+      # it where it stood and walk down in its glow from upstairs).
+      down: %{to: "cellar", needs: fn(g) -> flag(g, "lamp_lit") and carrying(g, "lamp"),
+              refuse: fn(g) -> if flag(g, "lamp_lit") {
+                "You peer down the trapdoor. The lamp lights the top step and nothing more. You'd need to carry it down."
+              } else {
+                "You lift the trapdoor. Below is pitch black, and the steps are steep. Not without a light."
+              }},
     },
     items: ["wheel", "lamp"],
   },
