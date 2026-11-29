@@ -18,7 +18,7 @@ class Token:
 
 KEYWORDS = {"let", "fn", "if", "else", "while", "return", "true", "false", "nil", "and", "or", "not",
             "for", "in", "break", "continue"}
-TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>"}
+TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>", "%{"}
 ONE_CHAR = set("+-*/%<>=(){}[],;:.")
 
 
@@ -69,6 +69,9 @@ def tokenize(src: str):
                 raise KilnSyntaxError(f"line {line}: unterminated string")
             tokens.append(Token("STR", "".join(out), line))
             i = j + 1
+        elif src[i:i + 3] == "...":
+            tokens.append(Token("OP", "...", line))
+            i += 3
         elif src[i:i + 2] in TWO_CHAR:
             tokens.append(Token("OP", src[i:i + 2], line))
             i += 2

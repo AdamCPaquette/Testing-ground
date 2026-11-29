@@ -48,3 +48,19 @@ class Break: value: object; line: int = 0
 class Continue: line: int = 0
 @dataclass
 class Pipe: value: object; target: object; line: int = 0
+
+# -- turn 3: maps, spread, destructuring ------------------------------------
+@dataclass
+class MapLit: entries: list            # [(key_node, value_node)] or (None, Spread)
+@dataclass
+class Spread: value: object; line: int = 0
+
+
+# Patterns, used by let, for, and function parameters. A plain string is
+# also accepted anywhere a pattern is, meaning "bind this name".
+@dataclass
+class PName: name: str                # `_` binds nothing
+@dataclass
+class PList: items: list; rest: object = None   # [a, b, ...rest]
+@dataclass
+class PMap: entries: list             # [(key_str, pattern)]   %{name, age: a}

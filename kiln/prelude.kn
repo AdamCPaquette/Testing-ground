@@ -94,3 +94,31 @@ let join = fn(xs, sep) {
   }
   out
 }
+
+# -- maps (turn 3) ------------------------------------------------------------
+
+# [[k, v], ...] -> %{k: v, ...}; the inverse of entries(m).
+let from_entries = fn(pairs) {
+  let out = %{}
+  for [k, v] in pairs { out[k] = v }
+  out
+}
+
+# Bucket items by key: group_by(words, len) -> %{[3]: ["cat", "dog"], ...}
+let group_by = fn(xs, key_of) {
+  let out = %{}
+  for x in xs {
+    let k = key_of(x)
+    if has(out, k) { push(out[k], x) } else { out[k] = [x] }
+  }
+  out
+}
+
+# Count occurrences: tally("banana") -> %{b: 1, a: 3, n: 2}
+let tally = fn(xs) {
+  let out = %{}
+  for x in xs { out[x] = (out[x] or 0) + 1 }
+  out
+}
+
+let map_values = fn(m, f) -> entries(m) |> map(fn([k, v]) -> [k, f(v)]) |> from_entries

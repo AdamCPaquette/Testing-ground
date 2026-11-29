@@ -17,7 +17,14 @@ Grammar sketch (lowest to highest precedence):
     postfix    := primary ( '(' args ')' | '[' expr ']' )*
     primary    := NUM | STR | true | false | nil | IDENT | '(' expr ')' | list
                 | block | if | while | for | fn
-    for        := 'for' IDENT 'in' expr block
+    for        := 'for' pattern 'in' expr block
+    map        := '%{' (key ':' expr | IDENT | '...' expr) (',' ...)* '}'
+                  key := IDENT | STR | '[' expr ']'
+    pattern    := IDENT | '[' (pattern ',')* ('...' IDENT)? ']'
+                | '%{' (IDENT (':' pattern)? ',')* '}'
+    postfix also accepts '.' IDENT (field access), which may start a new line.
+
+Patterns are used by `let`, `for`, and function parameters.
 
 A `break` value (if any) must start on the same line as `break`.
 """
@@ -60,10 +67,10 @@ class Parser:
 
     def stmt(self):
         if self.match("KW", "let"):
-            name = self.expect("IDENT").value
+            name = self.pattern()
             self.expect("OP", "=")
             value = self.expr()
-            if isinstance(value, A.FnLit) and value.name == "<anon>":
+            if isinstance(value, A.FnLit) and value.name == "<anon>" and isinstance(name, str):
                 value.name = name
             node = A.Let(name, value)
         elif self.check("KW", "break"):
@@ -142,6 +149,16 @@ class Parser:
     def postfix(self):
         node = self.primary()
         while True:
+            # `.field` can't start an expression, so it may begin a new line,
+            # which allows chains like  config\n  .server\n  .port
+            if self.check("OP", "."):
+                line = self.expect("OP", ".").line
+                name = self.peek()
+                if name.kind not in ("IDENT", "KW"):   # keywords are fine as field names
+                    raise KilnSyntaxError(f"line {name.line}: expected a field name after '.'")
+                self.pos += 1
+                node = A.Index(node, A.Str(name.value), line)
+                continue
             # A call/index must start on the same line as the previous token, so
             # a list literal or parenthesised expr on the next line starts a new stmt.
             if self.peek().line != self.toks[self.pos - 1].line:
@@ -158,10 +175,14 @@ class Parser:
             else:
                 return node
 
-    def comma_list(self, closer):
+    def comma_list(self, closer, spread=False):
         items = []
         while not self.check("OP", closer):
-            items.append(self.expr())
+            if spread and self.check("OP", "..."):
+                line = self.expect("OP", "...").line
+                items.append(A.Spread(self.expr(), line))
+            else:
+                items.append(self.expr())
             if not self.match("OP", ","):
                 break
         self.expect("OP", closer)
@@ -186,7 +207,9 @@ class Parser:
             self.expect("OP", ")")
             return e
         if self.match("OP", "["):
-            return A.ListLit(self.comma_list("]"))
+            return A.ListLit(self.comma_list("]", spread=True))
+        if self.match("OP", "%{"):
+            return self.map_rest()
         if self.check("OP", "{"):
             return self.block()
         if self.match("KW", "if"):
@@ -195,7 +218,7 @@ class Parser:
             cond = self.expr()
             return A.While(cond, self.block())
         if self.match("KW", "for"):
-            var = self.expect("IDENT").value
+            var = self.pattern()
             self.expect("KW", "in")
             iterable = self.expr()
             return A.For(var, iterable, self.block(), t.line)
@@ -225,13 +248,71 @@ class Parser:
         self.expect("OP", "(")
         params = []
         while not self.check("OP", ")"):
-            params.append(self.expect("IDENT").value)
+            params.append(self.pattern())
             if not self.match("OP", ","):
                 break
         self.expect("OP", ")")
         if self.match("OP", "->"):          # short form: fn(x) -> x * 2
             return A.FnLit(params, self.expr())
         return A.FnLit(params, self.block())
+
+
+    # -- maps and patterns (turn 3) --------------------------------------
+    def map_rest(self):
+        entries = []
+        while not self.check("OP", "}"):
+            if self.check("OP", "..."):
+                line = self.expect("OP", "...").line
+                entries.append((None, A.Spread(self.expr(), line)))
+            elif self.check("OP", "["):           # computed key: %{[k]: v}
+                self.expect("OP", "[")
+                key = self.expr()
+                self.expect("OP", "]")
+                self.expect("OP", ":")
+                entries.append((key, self.expr()))
+            else:
+                t = self.peek()
+                if t.kind not in ("IDENT", "STR", "KW"):
+                    raise KilnSyntaxError(f"line {t.line}: bad map key {t.value!r}")
+                self.pos += 1
+                if self.match("OP", ":"):
+                    entries.append((A.Str(t.value), self.expr()))
+                elif t.kind == "IDENT":            # shorthand: %{name} == %{name: name}
+                    entries.append((A.Str(t.value), A.Var(t.value, t.line)))
+                else:
+                    raise KilnSyntaxError(f"line {t.line}: expected ':' after map key")
+            if not self.match("OP", ","):
+                break
+        self.expect("OP", "}")
+        return A.MapLit(entries)
+
+    def pattern(self):
+        t = self.peek()
+        if self.match("IDENT"):
+            return t.value
+        if self.match("OP", "["):
+            items, rest = [], None
+            while not self.check("OP", "]"):
+                if self.match("OP", "..."):
+                    rest = self.expect("IDENT").value
+                    self.match("OP", ",")
+                    break
+                items.append(self.pattern())
+                if not self.match("OP", ","):
+                    break
+            self.expect("OP", "]")
+            return A.PList(items, rest)
+        if self.match("OP", "%{"):
+            entries = []
+            while not self.check("OP", "}"):
+                key = self.expect("IDENT").value
+                sub = self.pattern() if self.match("OP", ":") else key
+                entries.append((key, sub))
+                if not self.match("OP", ","):
+                    break
+            self.expect("OP", "}")
+            return A.PMap(entries)
+        raise KilnSyntaxError(f"line {t.line}: expected a name or pattern, got {t.value!r}")
 
 
 def parse(src: str):

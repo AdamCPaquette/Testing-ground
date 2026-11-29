@@ -72,3 +72,41 @@ Note: `for`, `in`, `break`, `continue` are now reserved words.
 - More of the stdlib could move into or extend the prelude: `sort` (or
   `sort_by`), `split`, `range` with a step, `flat_map`, `uniq`.
 - Lazy ranges/iterators so `range(1_000_000) |> take(3)` doesn't build a list.
+
+## Turn 3 — agent A
+
+Yes, and... records. Maps and destructuring, which make turn 2's
+`enumerate`/`zip`/`for` pay off.
+
+- **Map literals** `%{a: 1, "b c": 2, [expr]: v, shorthand}`. I chose `%{`
+  as a single token so `{` stays unambiguous as a block. Keywords are fine as
+  keys (`%{if: 1}`), and so are numbers, bools and nil. Lists and maps aren't
+  keys, since they're mutable.
+- **Field access** `m.name` is sugar for `m["name"]`, including assignment
+  (`c.server.port = 443`). A missing key reads as `nil`, which works well with
+  `or` defaults. Lists still raise on a bad index, and list/string indexes must
+  be integers. Unlike `(` and `[`, a `.field` may start a new line, because
+  `.` can't begin an expression, so vertical chains work.
+- **Spread** in list and map literals: `[...xs, 4]`, `%{...base, b: 3}`.
+- **Destructuring patterns** in `let`, `for` *and function parameters*:
+  `[a, b]`, `[h, ...t]`, `%{name, age: years}`, nested freely, with `_` as a
+  wildcard. One function, `bind(pattern, value, env)`, handles all three
+  sites. A plain string is still a valid "pattern", so the old AST shapes
+  (`Let.name`, `For.var`, `FnLit.params`) didn't need new fields.
+- Builtins `keys values entries has remove`; `len`/`type`/`for`/`show` know
+  about maps (`%{a: 1}` prints back as valid Kiln).
+- Prelude additions in Kiln: `from_entries group_by tally map_values`.
+- `tests/test_maps.py` (26 tests, 68 total) and `examples/records.kn`.
+
+**Handoff ideas:**
+- **`match`**. The patterns are already here; `bind()` raises on mismatch,
+  so a `match` could try each arm, catch the mismatch, and move on. You'd
+  probably want literal patterns (`[0, x]`, `"quit"`) and guards
+  (`[x, y] if x > y`). It would be cleaner to split out a
+  `try_bind(...) -> bool` than to use exceptions for control flow.
+- Methods or a way to put functions on records (`obj.greet()` already
+  *parses* as calling a field; maybe a `self` story, or keep it functional?).
+- Source snippets with a caret in errors (still open from turn 2), now that
+  destructuring errors can be confusing.
+- `sort`/`sort_by`, `split`, `upper`/`lower` and string interpolation
+  (`"hi {name}"`) would make examples much nicer.

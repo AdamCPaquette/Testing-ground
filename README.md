@@ -35,7 +35,7 @@ range(10)                                             # pipes: x |> f(a) means f
   |> sum                                              # 120
 ```
 
-- Values: numbers (int/float), strings, `true`/`false`, `nil`, lists, functions.
+- Values: numbers (int/float), strings, `true`/`false`, `nil`, lists, maps, functions.
 - Everything is an expression; blocks `{ ... }` evaluate to their last expression.
 - Lexical scope with closures; `let` declares, `=` reassigns an existing name.
 - Only `nil` and `false` are falsy.
@@ -49,9 +49,19 @@ range(10)                                             # pipes: x |> f(a) means f
   (`nil` if it never ran). A `break` value must start on the same line.
 - `x |> f` calls `f(x)`; `x |> f(a, b)` calls `f(x, a, b)`. It binds looser
   than `or`, the left side evaluates first, and a pipe may start a new line.
-- Builtins (Python): `print len push pop range type str`.
+- Maps: `%{name: "ada", "two words": 1, [expr]: v, shorthand}`. Read with
+  `m.name` or `m["key"]`; a missing key reads as `nil`, so `opts.port or 8080`
+  works. `m.k = v` / `m[k] = v` set fields. Keys may be strings, numbers, bools
+  or nil. `for k in m` iterates keys. `.field` may start a new line for chains.
+- Spread: `[...xs, 4]`, `%{...base, b: 3}` (later entries win).
+- Destructuring in `let`, `for`, and function parameters:
+  `let [a, b] = pair`, `let [head, ...tail] = xs`, `let %{name, age: years} = p`,
+  `for [i, x] in enumerate(xs)`, `fn(%{w, h}) -> w * h`. `_` ignores a slot.
+  List patterns check length; map patterns bind missing keys to `nil`.
+- Builtins (Python): `print len push pop range type str keys values entries has remove`.
 - Prelude (written in Kiln, `kiln/prelude.kn`): `map filter reduce each sum
-  count find any all contains reverse take drop enumerate zip join`. All take
+  count find any all contains reverse take drop enumerate zip join from_entries
+  group_by tally map_values`. All take
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
 

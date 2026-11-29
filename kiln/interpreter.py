@@ -82,7 +82,7 @@ class Function:
             raise KilnRuntimeError(f"{self.name}() takes {len(params)} args, got {len(args)}")
         env = Env(self.closure)
         for p, a in zip(params, args):
-            env.define(p, a)
+            bind(p, a, env)
         try:
             return self.interp.eval(self.node.body, env)
         except _ReturnSignal as r:
@@ -117,7 +117,17 @@ def show(v):
         return f"{v:.1f}"
     if isinstance(v, list):
         return "[" + ", ".join(repr_(x) for x in v) + "]"
+    if isinstance(v, dict):
+        if not v:
+            return "%{}"
+        return "%{" + ", ".join(f"{_show_key(k)}: {repr_(x)}" for k, x in v.items()) + "}"
     return str(v)
+
+
+def _show_key(k):
+    if isinstance(k, str) and (k.isidentifier()):
+        return k
+    return f"[{repr_(k)}]"
 
 
 def repr_(v):
@@ -130,12 +140,49 @@ def type_name(x):
     if isinstance(x, (int, float)): return "number"
     if isinstance(x, str): return "string"
     if isinstance(x, list): return "list"
+    if isinstance(x, dict): return "map"
     if isinstance(x, (Function, Builtin)): return "fn"
     return "unknown"
 
 
 def truthy(v):
     return not (v is None or v is False)
+
+
+def _key(k, line=0):
+    """Map keys must be immutable Kiln values."""
+    if k is None or isinstance(k, (str, int, float, bool)):
+        return k
+    raise KilnRuntimeError(f"line {line}: a {type_name(k)} can't be a map key")
+
+
+def bind(pattern, value, env, line=0):
+    """Destructure `value` against `pattern`, defining names in `env`.
+
+    Patterns: a name (str), A.PList([..], rest), or A.PMap([(key, pat)]).
+    `_` binds nothing. Missing map keys bind nil, mirroring `m.missing`.
+    """
+    if isinstance(pattern, str):
+        if pattern != "_":
+            env.define(pattern, value)
+    elif isinstance(pattern, A.PList):
+        if not isinstance(value, list):
+            raise KilnRuntimeError(f"line {line}: cannot destructure {type_name(value)} {show(value)} as a list")
+        n = len(pattern.items)
+        if len(value) < n or (pattern.rest is None and len(value) != n):
+            want = f"at least {n}" if pattern.rest is not None else str(n)
+            raise KilnRuntimeError(f"line {line}: expected {want} items to destructure, got {len(value)}")
+        for p, v in zip(pattern.items, value):
+            bind(p, v, env, line)
+        if pattern.rest is not None:
+            bind(pattern.rest, value[n:], env, line)
+    elif isinstance(pattern, A.PMap):
+        if not isinstance(value, dict):
+            raise KilnRuntimeError(f"line {line}: cannot destructure {type_name(value)} {show(value)} as a map")
+        for key, p in pattern.entries:
+            bind(p, value.get(key), env, line)
+    else:
+        raise KilnRuntimeError(f"line {line}: bad pattern {pattern!r}")
 
 
 class Interpreter:
@@ -155,7 +202,7 @@ class Interpreter:
             return None
 
         def len_(x):
-            if isinstance(x, (str, list)):
+            if isinstance(x, (str, list, dict)):
                 return len(x)
             raise KilnRuntimeError(f"len() of {type_name(x)}")
 
@@ -166,7 +213,20 @@ class Interpreter:
         def range_(a, b=None):
             return list(range(a)) if b is None else list(range(a, b))
 
+        def need_map(name, m):
+            if not isinstance(m, dict):
+                raise KilnRuntimeError(f"{name}() expects a map, got {type_name(m)}")
+            return m
+
+        def remove(m, k):
+            return need_map("remove", m).pop(_key(k), None)
+
         builtins = {
+            "keys": lambda m: list(need_map("keys", m).keys()),
+            "values": lambda m: list(need_map("values", m).values()),
+            "entries": lambda m: [[k, v] for k, v in need_map("entries", m).items()],
+            "has": lambda m, k: _key(k) in need_map("has", m),
+            "remove": remove,
             "print": print_, "len": len_, "push": push, "range": range_,
             "type": type_name, "str": show, "pop": lambda l: l.pop(),
         }
@@ -191,7 +251,29 @@ class Interpreter:
     def eval_Bool(self, n, env): return n.value
     def eval_Nil(self, n, env): return None
     def eval_Var(self, n, env): return env.get(n.name, n.line)
-    def eval_ListLit(self, n, env): return [self.eval(i, env) for i in n.items]
+    def eval_ListLit(self, n, env):
+        out = []
+        for item in n.items:
+            if isinstance(item, A.Spread):
+                v = self.eval(item.value, env)
+                if not isinstance(v, (list, str)):
+                    raise KilnRuntimeError(f"line {item.line}: cannot spread {type_name(v)} into a list")
+                out.extend(v)
+            else:
+                out.append(self.eval(item, env))
+        return out
+
+    def eval_MapLit(self, n, env):
+        out = {}
+        for key, value in n.entries:
+            if key is None:                      # ...spread
+                v = self.eval(value.value, env)
+                if not isinstance(v, dict):
+                    raise KilnRuntimeError(f"line {value.line}: cannot spread {type_name(v)} into a map")
+                out.update(v)
+            else:
+                out[_key(self.eval(key, env))] = self.eval(value, env)
+        return out
 
     def eval_Block(self, n, env, new_scope=True):
         scope = Env(env) if new_scope else env
@@ -202,7 +284,7 @@ class Interpreter:
 
     def eval_Let(self, n, env):
         value = self.eval(n.value, env)
-        env.define(n.name, value)
+        bind(n.name, value, env)
         return value
 
     def eval_Assign(self, n, env):
@@ -214,6 +296,11 @@ class Interpreter:
         target = self.eval(n.target, env)
         idx = self.eval(n.index, env)
         value = self.eval(n.value, env)
+        if isinstance(target, dict):
+            target[_key(idx, n.line)] = value
+            return value
+        if isinstance(target, str):
+            raise KilnRuntimeError(f"line {n.line}: strings are immutable")
         try:
             target[idx] = value
         except (IndexError, TypeError) as e:
@@ -223,6 +310,10 @@ class Interpreter:
     def eval_Index(self, n, env):
         target = self.eval(n.target, env)
         idx = self.eval(n.index, env)
+        if isinstance(target, dict):
+            return target.get(_key(idx, n.line))      # missing key -> nil
+        if isinstance(idx, bool) or (isinstance(target, (list, str)) and not isinstance(idx, int)):
+            raise KilnRuntimeError(f"line {n.line}: {type_name(target)} index must be an integer, got {show(idx)}")
         try:
             return target[idx]
         except (IndexError, TypeError, KeyError) as e:
@@ -293,12 +384,14 @@ class Interpreter:
             items = list(it)
         elif isinstance(it, list):
             items = list(it)        # snapshot: pushing inside the loop is safe
+        elif isinstance(it, dict):
+            items = list(it)        # iterating a map yields its keys
         else:
             raise KilnRuntimeError(f"line {n.line}: cannot iterate over {type_name(it)} {show(it)}")
         result = None
         for item in items:
             scope = Env(env)        # fresh binding per iteration, so closures capture it
-            scope.define(n.var, item)
+            bind(n.var, item, scope, n.line)
             try:
                 result = self.eval_Block(n.body, scope, new_scope=False)
             except _BreakSignal as b:

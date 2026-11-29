@@ -1,0 +1,24 @@
+# Maps, destructuring and spread: a tiny inventory report.
+let items = [
+  %{name: "kiln shelf", kind: "furniture", price: 120, qty: 2},
+  %{name: "glaze, blue", kind: "supply", price: 18, qty: 10},
+  %{name: "glaze, red", kind: "supply", price: 22, qty: 4},
+  %{name: "pottery wheel", kind: "tool", price: 450, qty: 1},
+]
+
+let value_of = fn(%{price, qty}) -> price * qty
+
+let by_kind = group_by(items, fn(it) -> it.kind)
+for [kind, group] in entries(by_kind) {
+  let total = group |> map(value_of) |> sum
+  print(kind, "->", len(group), "items, worth", total)
+}
+
+# Spread copies a record and overrides fields; the original is untouched.
+let sale = items |> map(fn(it) -> %{...it, price: it.price * 0.9})
+print("first sale price:", sale[0].price, "original:", items[0].price)
+
+let [cheapest, ...rest] = items |> filter(fn(it) -> it.kind == "supply")
+print("cheapest supply:", cheapest.name, "| others:", len(rest))
+
+print(tally("mississippi"))
