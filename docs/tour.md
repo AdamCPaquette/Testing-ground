@@ -144,7 +144,7 @@ module written in Kiln.
 
 ```kiln
 let json = import "json"
-let data = json.parse("\{\"tools\": [\"check\", \"test\", \"notebook\"], \"fast\": true\}")
+let data = json.parse(`{"tools": ["check", "test", "notebook"], "fast": true}`)
 print(json.pretty(data))
 data.tools |> map(upper)
 ```
@@ -164,12 +164,13 @@ data.tools |> map(upper)
 ## Kiln running Kiln
 
 `context()` and `eval` run source at run time, and `capture` collects what it
-prints. This notebook is built from exactly those three pieces.
+prints. This notebook is built from exactly those three pieces. Backtick
+strings are raw (no escapes, no `{holes}`), which suits code passed to eval.
 
 ```kiln
 let ctx = context()
-eval(ctx, "let secret = 6 * 7")
-capture(fn() -> eval(ctx, "print(\"the answer is\", secret); secret + 1"))
+eval(ctx, `let secret = 6 * 7`)
+capture(fn() -> eval(ctx, `print("the answer is {secret}"); secret + 1`))
 ```
 
 ```text
@@ -180,11 +181,12 @@ capture(fn() -> eval(ctx, "print(\"the answer is\", secret); secret + 1"))
 
 Give `context` options and it becomes a sandbox: it gets only the capability
 groups you `allow` (files, stdio, process, clock, import), and each `eval`
-gets a budget of `steps` (calls plus loop iterations).
+gets a budget of `steps`: calls, loop iterations, and one step per item or
+character it builds, so neither a runaway loop nor `range(10 ** 9)` gets far.
 
 ```kiln
 let box = context(%{steps: 10_000})
-let attempts = ["sum(range(10))", "write_file(\"x.txt\", \"hi\")", "while true \{ nil \}"]
+let attempts = [`sum(range(10))`, `write_file("x.txt", "hi")`, `while true { nil }`, `len(range(10 ** 9))`]
 for src in attempts {
   match try(eval, box, src) {
     %{ok: v} -> print("ok:     {v}")
@@ -196,7 +198,8 @@ for src in attempts {
 ```text
 ok:     45
 denied: write_file() is not allowed in this context (needs "files")
-denied: step limit exceeded: this context allows 10,000 steps (calls and loop iterations) per eval
+denied: step limit exceeded: this context allows 10,000 steps (calls, loop iterations and items built) per eval
+denied: step limit exceeded: range() needs 1,000,000,000 steps but only 9,999 are left (this context allows 10,000 per eval; building n items costs n steps)
 ```
 
 ## Property testing

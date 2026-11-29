@@ -170,7 +170,32 @@ def show(v):
         if not v:
             return "%{}"
         return "%{" + ", ".join(f"{_show_key(k)}: {repr_(x)}" for k, x in v.items()) + "}"
+    if v.__class__ is int and not -_SMALL_INT < v < _SMALL_INT:
+        return _int_str(v)
     return str(v)
+
+
+# Python refuses int <-> str conversions over 4,300 digits (a guard against
+# quadratic-time conversion), which used to crash `print(2 ** 20000)` with a
+# raw ValueError. Kiln allows up to MAX_INT_DIGITS and errors beyond that.
+MAX_INT_DIGITS = 100_000
+_SMALL_INT = 10 ** 4000
+
+
+def _with_int_digits(f, arg):
+    old = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(0)
+    try:
+        return f(arg)
+    finally:
+        sys.set_int_max_str_digits(old)
+
+
+def _int_str(v):
+    digits = int(v.bit_length() * 0.30103) + 1
+    if digits > MAX_INT_DIGITS:
+        raise KilnRuntimeError(f"integer too large to show (about {digits:,} digits; the limit is {MAX_INT_DIGITS:,})")
+    return _with_int_digits(str, v)
 
 
 def _show_key(k):
@@ -310,8 +335,18 @@ class Interpreter:
             lst.append(x)
             return lst
 
+        def repeat(s, n):
+            need("string", "repeat", s)
+            n = int(need("number", "repeat", n))
+            if self.steps_left is not None:
+                self.charge(len(s) * n, "repeat()")
+            return s * n
+
         def range_(a, b=None):
-            return list(range(a)) if b is None else list(range(a, b))
+            r = range(a) if b is None else range(a, b)
+            if self.steps_left is not None:
+                self.charge(len(r), "range()")
+            return list(r)
 
         def need_map(name, m):
             if not isinstance(m, dict):
@@ -340,7 +375,10 @@ class Interpreter:
         # Moved from the prelude in turn 11, guided by `kiln --profile`.
         def join(xs, sep):
             need("string", "join", sep)
-            return sep.join(show(x) for x in _iterable("join", xs))
+            parts = [show(x) for x in _iterable("join", xs)]
+            if self.steps_left is not None:
+                self.charge(sum(map(len, parts)) + len(sep) * max(len(parts) - 1, 0), "join()")
+            return sep.join(parts)
 
         def contains(xs, target):
             return any(_eq(x, target) for x in _iterable("contains", xs))
@@ -370,7 +408,10 @@ class Interpreter:
                 return s
             need("string", "num", s)
             try:
-                return int(s.replace("_", ""))
+                text = s.replace("_", "")
+                if len(text) > 4000 and len(text) <= MAX_INT_DIGITS + 1 and text.lstrip("+-").isdigit():
+                    return _with_int_digits(int, text)     # long digit strings (see _int_str)
+                return int(text)
             except ValueError:
                 try:
                     f = float(s)
@@ -463,7 +504,7 @@ class Interpreter:
             "starts_with": text("starts_with", str.startswith),
             "ends_with": text("ends_with", str.endswith),
             "replace": text("replace", str.replace),
-            "repeat": lambda s, n: need("string", "repeat", s) * int(need("number", "repeat", n)),
+            "repeat": repeat,
             "index_of": index_of,
             # numbers
             "abs": lambda x: abs(need("number", "abs", x)),
@@ -553,12 +594,28 @@ class Interpreter:
         return {"context": context_builtin(self.builtins, frozenset(CAPABILITIES), None).func,
                 "eval": eval_, "repr": repr_, "capture": capture}
 
+    def charge(self, n, what, line=None):
+        """Allocation in a step-limited eval(): building n items costs n steps.
+
+        Called *before* the value is built, so a sandbox can't allocate its way
+        past the budget in a single step (range(10 ** 9), s = s + s, ...).
+        """
+        left = self.steps_left
+        if left is None or n <= 0:
+            return
+        if n > left:
+            self.steps_left = -1
+            raise KilnRuntimeError.at(line, f"step limit exceeded: {what} needs {n:,} steps but only "
+                                            f"{max(left, 0):,} are left (this context allows "
+                                            f"{self.steps_limit:,} per eval; building n items costs n steps)")
+        self.steps_left = left - n
+
     def tick(self, line):
         """One step of a step-limited eval(): a call or a loop iteration."""
         self.steps_left -= 1
         if self.steps_left < 0:
             raise KilnRuntimeError.at(line, f"step limit exceeded: this context allows {self.steps_limit:,} steps "
-                                            "(calls and loop iterations) per eval")
+                                            "(calls, loop iterations and items built) per eval")
 
     def run(self, src, file="<input>"):
         self.depth = 0

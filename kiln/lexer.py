@@ -66,6 +66,8 @@ class _Scanner:
                 self.i = j
             elif c == '"':
                 tokens.append(self.string(end))
+            elif c == "`":
+                tokens.append(self.raw_string(end))
             elif src[i:i + 3] == "...":
                 tokens.append(Token("OP", "...", self.at(i)))
                 self.i += 3
@@ -162,6 +164,21 @@ class _Scanner:
             parts.append("".join(buf))
         return Token("TSTR", parts, start)
 
+    def raw_string(self, end):
+        """`...`: a raw string (turn 19). No escapes, no {holes}, may span
+        lines; it ends at the next backtick, so it can't contain one. Made for
+        code handed to eval() and for text full of braces or backslashes."""
+        src, start, begin = self.src, self.at(self.i), self.i + 1
+        j = begin
+        while j < end and src[j] != "`":
+            if src[j] == "\n":
+                self.newline_at(j)
+            j += 1
+        if j >= end:
+            raise KilnSyntaxError.at(start, "unterminated raw string (it ends at the next `)")
+        self.i = j + 1
+        return Token("STR", src[begin:j], start)
+
     def closing_brace(self, j, end):
         """Index of the `}` closing the hole that opens at src[j], skipping
         nested braces and nested string literals (which may hold holes too)."""
@@ -174,6 +191,10 @@ class _Scanner:
                 depth -= 1
                 if depth == 0:
                     return k
+            elif c == "`":                          # a raw string inside a hole: skip it whole
+                k += 1
+                while k < end and src[k] != "`":
+                    k += 1
             elif c == '"' and k != j:
                 k += 1
                 while k < end and src[k] != '"':

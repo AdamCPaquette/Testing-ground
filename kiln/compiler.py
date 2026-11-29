@@ -91,7 +91,10 @@ def _var(n):
 def _template(n):
     parts = [p if isinstance(p, str) else code(p) for p in n.parts]
     def run(it, env):
-        return "".join(p if p.__class__ is str else show(p(it, env)) for p in parts)
+        pieces = [p if p.__class__ is str else show(p(it, env)) for p in parts]
+        if it.steps_left is not None:
+            it.charge(sum(map(len, pieces)), "building a string", n.line)
+        return "".join(pieces)
     return run
 
 
@@ -110,6 +113,8 @@ def _list(n):
                 v = c(it, env)
                 if not isinstance(v, (list, str)):
                     raise KilnRuntimeError.at(line, f"cannot spread {type_name(v)} into a list")
+                if it.steps_left is not None:
+                    it.charge(len(v), "spreading into a list", line)
                 out.extend(v)
             else:
                 out.append(c(it, env))
@@ -131,6 +136,8 @@ def _map(n):
                 m = v(it, env)
                 if not isinstance(m, dict):
                     raise KilnRuntimeError.at(line, f"cannot spread {type_name(m)} into a map")
+                if it.steps_left is not None:
+                    it.charge(len(m), "spreading into a map", line)
                 out.update(m)
             else:
                 out[_key(k(it, env))] = v(it, env)
@@ -220,15 +227,27 @@ def _binary(n):
     fast = _NUM_OPS.get(op)
     if fast is None:                          # / and %: zero checks, int-preserving division
         def run(it, env):
-            return _binary_slow(op, left(it, env), right(it, env), line)
+            return _binary_slow(op, left(it, env), right(it, env), line, it)
         return run
+    if op == "*":                             # like the general fast path, plus big-int charging
+        def mul(it, env):
+            a = left(it, env)
+            b = right(it, env)
+            ta, tb = a.__class__, b.__class__
+            if (ta is int or ta is float) and (tb is int or tb is float):
+                r = a * b
+                if it.steps_left is not None and r.__class__ is int and not -_BIG < r < _BIG:
+                    it.charge(r.bit_length() // 64, "a big integer", line)
+                return r
+            return _binary_slow(op, a, b, line, it)
+        return mul
     def run(it, env):
         a = left(it, env)
         b = right(it, env)
         ta, tb = a.__class__, b.__class__     # bools are excluded: type(True) is bool
         if (ta is int or ta is float) and (tb is int or tb is float):
             return fast(a, b)
-        return _binary_slow(op, a, b, line)
+        return _binary_slow(op, a, b, line, it)
     return run
 
 
@@ -237,13 +256,22 @@ def _binary(n):
 MAX_POWER_BITS = 100_000
 
 
-def _power(a, b, line):
+# In a step-limited context, allocation is work too (turn 19): building a
+# value of n items/characters costs n steps, charged *before* it is built.
+# Integers are charged one step per 64 bits once they pass _BIG.
+_BIG = 1 << 256
+
+
+def _power(a, b, line, it=None):
     expr = f"({a}) ** {b}" if a < 0 else f"{a} ** {b}"
     if a == 0 and b < 0:
         raise KilnRuntimeError.at(line, "zero to a negative power")
     if isinstance(a, int) and isinstance(b, int) and b > 0 and abs(a) > 1:
-        if b * math.log2(abs(a)) > MAX_POWER_BITS:
+        bits = b * math.log2(abs(a))
+        if bits > MAX_POWER_BITS:
             raise KilnRuntimeError.at(line, f"{expr} is too large (over {MAX_POWER_BITS:,} bits)")
+        if it is not None and it.steps_left is not None and bits > 256:
+            it.charge(int(bits) // 64, "a big integer", line)
     try:
         r = a ** b
     except OverflowError:
@@ -253,11 +281,13 @@ def _power(a, b, line):
     return r
 
 
-def _binary_slow(op, a, b, line):
+def _binary_slow(op, a, b, line, it=None):
     if op == "==": return _eq(a, b)
     if op == "!=": return not _eq(a, b)
-    if op == "+" and isinstance(a, str) and isinstance(b, str): return a + b
-    if op == "+" and isinstance(a, list) and isinstance(b, list): return a + b
+    if op == "+" and (isinstance(a, str) and isinstance(b, str) or isinstance(a, list) and isinstance(b, list)):
+        if it is not None and it.steps_left is not None:
+            it.charge(len(a) + len(b), "joining with '+'", line)     # s = s + s doubles each step
+        return a + b
     if op in ("<", "<=", ">", ">=") and isinstance(a, str) and isinstance(b, str):
         return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
     if not (_num(a) and _num(b)):
@@ -277,7 +307,7 @@ def _binary_slow(op, a, b, line):
         q = a // b
         return int(q) if isinstance(q, float) and q.is_integer() and isinstance(a, int) and isinstance(b, int) else q
     if op == "**":
-        return _power(a, b, line)
+        return _power(a, b, line, it)
     f = _NUM_OPS.get(op)
     if f is not None:
         return f(a, b)

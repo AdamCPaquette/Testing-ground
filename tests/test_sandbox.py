@@ -106,13 +106,16 @@ class TestNoEscape(Sandbox):
 class TestSteps(Sandbox):
     def test_runaway_loops_and_recursion_stop(self):
         self.it.globals.define("LOOP", "while true { nil }")
-        msg = "step limit exceeded: this context allows 1,000 steps (calls and loop iterations) per eval"
+        msg = "step limit exceeded: this context allows 1,000 steps (calls, loop iterations and items built) per eval"
         self.assertEqual(self.run_kiln('try(eval, context(%{steps: 1000}), "while true \\{ nil \\}").err'), msg)
         self.assertEqual(self.run_kiln('try(eval, context(%{steps: 1000}), "let f = fn() -> f(); f()").err'), msg)
 
     def test_steps_count_calls_and_iterations_exactly(self):
-        src = 'let c = context(%{steps: 10}); eval(c, "let n = 0"); try(eval, c, "for _x in range(100) \\{ n = n + 1 \\}"); eval(c, "n")'
-        self.assertEqual(self.run_kiln(src), 9)       # range() is one step, then 9 iterations
+        src = 'let c = context(%{steps: 10}); eval(c, "let n = 0"); try(eval, c, "while n < 100 \\{ n = n + 1 \\}"); eval(c, "n")'
+        self.assertEqual(self.run_kiln(src), 10)      # exactly 10 loop iterations
+        # Since turn 19 allocation costs steps too: range(5) is 1 call + 5 items = 6 steps.
+        src = 'let c = context(%{steps: 10}); eval(c, "let n = 0"); try(eval, c, "for _x in range(5) \\{ n = n + 1 \\}"); eval(c, "n")'
+        self.assertEqual(self.run_kiln(src), 4)       # 6 steps for range, then 4 iterations
 
     def test_budget_is_per_eval(self):
         src = 'let c = context(%{steps: 50}); eval(c, "let f = fn(n) -> if n == 0 \\{ 0 \\} else \\{ f(n - 1) \\}"); [eval(c, "f(40)"), eval(c, "f(40)")]'
@@ -128,7 +131,7 @@ class TestSteps(Sandbox):
         eval(outer, "let inner = context(%\\{steps: 1000\\})")
         try(eval, outer, "eval(inner, \\"range(40) |> map(fn(x) -> x)\\")").err
         '''
-        self.assertIn("allows 30 steps", self.run_kiln(src))
+        self.assertIn("allows 30", self.run_kiln(src))
 
     def test_no_budget_outside_eval(self):
         src = 'let f = eval(context(%{steps: 5}), "fn() -> range(100) |> map(fn(x) -> x) |> len"); f()'

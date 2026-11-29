@@ -96,6 +96,12 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   with their own holes, maps, blocks or `match`, and may span lines. Write
   `\{` / `\}` for literal braces. `str()` escapes them, so printed values
   stay valid Kiln. Errors inside a hole point at the exact column.
+- Raw strings: `` `like this` `` have no escapes and no holes, may span lines,
+  and end at the next backtick. They suit code passed to `eval`, regexes and
+  JSON: `` json.parse(`{"a": [1]}`) ``.
+- Integers have no size limit apart from a guard: `**` refuses results over
+  100,000 bits, and printing (or `num()`-parsing) allows up to 100,000 digits.
+  Python's 4,300-digit conversion limit no longer surfaces as a crash.
 - `<`, `<=`, `>`, `>=` also compare two strings (alphabetically).
 - Builtins (Python):
   - core: `print len push pop range type str join contains` (`join` and `contains` moved here from the prelude in turn 11, for speed)
@@ -222,9 +228,10 @@ gives up and shows the error). Values print with `repr`, and the commands are
 
 ```kiln
 let box = context(%{allow: ["import"], steps: 100_000})
-eval(box, "import \"json\"")             # fine: allowed, and the module runs sandboxed too
-try(eval, box, "read_file(\"secrets\")").err   # read_file() is not allowed in this context (needs "files")
-try(eval, box, "while true \{ nil \}").err     # step limit exceeded: ... 100,000 steps ...
+eval(box, `import "json"`)               # fine: allowed, and the module runs sandboxed too
+try(eval, box, `read_file("secrets")`).err   # read_file() is not allowed in this context (needs "files")
+try(eval, box, `while true { nil }`).err     # step limit exceeded: ... 100,000 steps ...
+try(eval, box, `range(10 ** 9)`).err         # step limit exceeded: range() needs 1,000,000,000 steps ...
 ```
 
 Passing options to `context` makes a sandbox, and a sandbox **denies by
@@ -243,7 +250,11 @@ names the missing group. **Rights only narrow.** `context()` inside a sandbox
 gets the sandbox's rights, `context(%{allow: ...})` there gets the
 intersection, and a module imported from a sandbox runs over the sandbox's
 builtins (and is cached separately from normal imports). `steps` caps each
-`eval` at that many calls plus loop iterations. Nested budgets take the
+`eval` at that many calls plus loop iterations, **plus one step per item or
+character built** by `range`, `repeat`, `join`, `+` on strings or lists,
+interpolation, spreads, and big-integer `*`/`**` (one step per 64 bits). The
+cost is checked *before* building, so `range(10 ** 9)` or thirty rounds of
+`s = s + s` fail at once instead of exhausting memory. Nested budgets take the
 smaller limit, and the inner eval's usage is charged to the outer one, so a
 runaway snippet fails reproducibly instead of hanging. The budget applies
 while `eval` runs; a function that escapes the sandbox and is called later

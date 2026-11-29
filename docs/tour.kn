@@ -76,23 +76,25 @@ print(try(fn() -> [1, 2, 3][10]).report)
 # A module is a file. Its exports come back as a map, and `json` is a standard
 # module written in Kiln.
 let json = import "json"
-let data = json.parse("\{\"tools\": [\"check\", \"test\", \"notebook\"], \"fast\": true\}")
+let data = json.parse(`{"tools": ["check", "test", "notebook"], "fast": true}`)
 print(json.pretty(data))
 data.tools |> map(upper)
 
 # %% Kiln running Kiln
 # `context()` and `eval` run source at run time, and `capture` collects what it
-# prints. This notebook is built from exactly those three pieces.
+# prints. This notebook is built from exactly those three pieces. Backtick
+# strings are raw (no escapes, no `{holes}`), which suits code passed to eval.
 let ctx = context()
-eval(ctx, "let secret = 6 * 7")
-capture(fn() -> eval(ctx, "print(\"the answer is\", secret); secret + 1"))
+eval(ctx, `let secret = 6 * 7`)
+capture(fn() -> eval(ctx, `print("the answer is {secret}"); secret + 1`))
 
 # %% Sandboxes
 # Give `context` options and it becomes a sandbox: it gets only the capability
 # groups you `allow` (files, stdio, process, clock, import), and each `eval`
-# gets a budget of `steps` (calls plus loop iterations).
+# gets a budget of `steps`: calls, loop iterations, and one step per item or
+# character it builds, so neither a runaway loop nor `range(10 ** 9)` gets far.
 let box = context(%{steps: 10_000})
-let attempts = ["sum(range(10))", "write_file(\"x.txt\", \"hi\")", "while true \{ nil \}"]
+let attempts = [`sum(range(10))`, `write_file("x.txt", "hi")`, `while true { nil }`, `len(range(10 ** 9))`]
 for src in attempts {
   match try(eval, box, src) {
     %{ok: v} -> print("ok:     {v}")
