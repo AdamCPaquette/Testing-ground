@@ -745,6 +745,7 @@ returning the high 32 bits of the state, which are the well-mixed ones.
 A new generator from an integer seed. The same seed gives the same sequence.
 ```kiln
 random.next(random.rng(7)) == random.next(random.rng(7))   # -> true
+random.rng(1.5)                            # -> error: seed must be an integer
 ```
 
 #### `random.next(r)`
@@ -763,6 +764,11 @@ An integer in [lo, hi], both inclusive.
 let r = random.rng(2)
 uniq(map(range(200), fn(_i) -> random.int(r, 1, 3))) |> sort   # -> [1, 2, 3]
 random.int(r, 5, 4)                       # -> error: empty range
+```
+A range wider than 2^32 takes two draws, so every value can come up.
+```kiln
+let w = random.int(r, 0, 2 ** 40)
+w >= 0 and w <= 2 ** 40                   # -> true
 ```
 
 #### `random.float(r)`
@@ -855,7 +861,16 @@ all(prop.sample(prop.ints(-3, 3), 20), fn(n) -> n >= -3 and n <= 3)   # -> true
 
 #### `prop.floats(lo, hi)`
 
-Floats in [lo, hi), shrinking toward the whole number nearest 0, then to whole numbers.
+Floats in [lo, hi), shrinking toward the number nearest 0 in range: first to
+it, then to rounder numbers, then by steps that halve the distance to it
+(turn 61), so a failure shrinks to the boundary where it starts rather than
+stopping at the first round number. Every candidate is nearer the target
+(3.5 doesn't "shrink" to 4), so shrinking can't go round in circles.
+```kiln
+let fails = prop.check(prop.floats(0.5, 2), fn(x) -> x < 1.25, %{})
+fails.input                                 # -> 1.25
+prop.check(prop.floats(-3, -1), fn(x) -> x > -2.5, %{}).input    # -> -2.5
+```
 
 #### `prop.bools`
 
@@ -891,6 +906,9 @@ A fixed-length list, one value from each generator: tuple([ints(0, 9), bools]).
 #### `prop.record(spec)`
 
 A map with a generated value per key: record(%{name: strings(), age: ints(0, 120)}).
+```kiln
+prop.sample(prop.record(%{n: prop.ints(1, 1), b: prop.constant(true)}), 1)   # -> [%{n: 1, b: true}]
+```
 
 #### `prop.map_gen(g, f)`
 
@@ -902,6 +920,10 @@ prop.sample(prop.map_gen(prop.constant(2), fn(n) -> n * n), 1)   # -> [4]
 #### `prop.such_that(g, pred)`
 
 Only values satisfying `pred` (gives up after 1000 rejected draws in a row).
+```kiln
+all(prop.sample(prop.such_that(prop.ints(0, 10), fn(n) -> n % 2 == 0), 20), fn(n) -> n % 2 == 0)   # -> true
+prop.sample(prop.such_that(prop.ints(0, 10), fn(n) -> n > 10), 1)   # -> error: no value satisfied the predicate
+```
 
 #### `prop.either(gs)`
 
@@ -955,12 +977,22 @@ Run a property; never raises. Returns %{ok: true, runs} or
 %{ok: false, input, original, reason, shrinks, tests, seed}.
 ```kiln
 prop.check(prop.ints(0, 100), fn(n) -> n < 10, %{}).input   # -> 10
+prop.check(prop.ints(0, 100), fn(n) -> n < 10 or error("big"), %{}).reason   # -> "raised: big"
+```
+Lists of numbers also shrink by trading between elements, keeping the sum,
+so "the sum is at most 100" fails with two numbers, not fifteen:
+```kiln
+prop.check(prop.lists(prop.ints(0, 100)), fn(xs) -> sum(xs) <= 100, %{}).input   # -> [100, 1]
 ```
 
 #### `prop.report(res)`
 
 A one-paragraph description of a `check` result: how many cases passed,
 or the minimal failing case, its error and the seed to replay it.
+```kiln
+let res = prop.check(prop.ints(0, 100), fn(n) -> n < 10, %{})
+contains_text(prop.report(res), "input:    10   <- shrunk")    # -> true
+```
 
 #### `prop.forall_with(opts, g, prop)`
 

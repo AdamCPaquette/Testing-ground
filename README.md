@@ -772,11 +772,14 @@ that has any (the default path is then the whole tree). Each module's
 examples are reported as one test, `doc examples (N)`, with the same
 messages as `kiln doc --test`.
 
-- With `--coverage`, the examples count too. On their own, they cover the
-  prelude, the builtins, `json` (since turn 57) and `draw` (since turn 59)
-  completely, `random` 94% and `prop` 86% (`python -m kiln test --doc
+- With `--coverage`, the examples count too. Since turn 61 they cover the
+  prelude, the builtins and every standard module completely on their
+  own, and test_coverage holds them there (`python -m kiln test --doc
   --coverage kiln`; add `--missed` to list every missed line rather than
-  the first 60 characters' worth). Writing json's examples found a bug:
+  the first 60 characters' worth). Writing `prop`'s examples showed that
+  floats shrank only to the first round number past a failure (1.6 for
+  `x < 1.25`). They now halve their way to the boundary: 1.25, or 3.15
+  for `x < pi`. Writing json's examples found a bug:
   `\ud83d\ude00`, the JSON for a character beyond U+FFFF, was read as two
   broken characters. It is now one, and a lone half is an error.
 - `json.stringify` writes exactly what Python's `json.dumps(v,

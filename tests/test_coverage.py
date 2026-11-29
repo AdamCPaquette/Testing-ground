@@ -102,6 +102,24 @@ class TestCoverage(unittest.TestCase):
         # The engine keeps one defensive arm no caller reaches (`_list_names([])`, line 117).
         self.assertTrue(rows["examples/adventure/engine.kn"].endswith("missed: 117"), rows["examples/adventure/engine.kn"])
 
+    def test_the_doc_examples_alone_cover_the_stdlib(self):
+        # Turn 61: the examples in the doc comments, run with `kiln test
+        # --doc`, reach every statement of the prelude, the builtins and the
+        # standard modules on their own. An undocumented branch shows up here.
+        out = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+        try:
+            with redirect_stdout(out):
+                status = run_tests(["--doc", "--coverage", "kiln"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(status, 0)
+        rows = {l.split()[0]: l for l in out.getvalue().splitlines() if "%" in l}
+        for path in ["kiln/prelude.kn", "kiln/builtins.kn", "kiln/lib/json.kn", "kiln/lib/random.kn",
+                     "kiln/lib/prop.kn", "kiln/lib/draw.kn"]:
+            self.assertIn("100%", rows.get(path, ""), f"{path}: {rows.get(path)}")
+
     def test_missed_lists_every_line(self):
         # Turn 59: the report cuts a long list of missed lines short at 60
         # characters; --missed (or width=None) prints all of them.

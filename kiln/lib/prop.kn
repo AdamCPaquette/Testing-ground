@@ -76,11 +76,20 @@ let _combine_ints = fn(a, b, lo, hi) {
   if a == cap or rest < lo or rest > hi { [] } else { [[cap, rest]] }
 }
 
-# Floats in [lo, hi), shrinking toward the whole number nearest 0, then to whole numbers.
+# Floats in [lo, hi), shrinking toward the number nearest 0 in range: first to
+# it, then to rounder numbers, then by steps that halve the distance to it
+# (turn 61), so a failure shrinks to the boundary where it starts rather than
+# stopping at the first round number. Every candidate is nearer the target
+# (3.5 doesn't "shrink" to 4), so shrinking can't go round in circles.
+#   let fails = prop.check(prop.floats(0.5, 2), fn(x) -> x < 1.25, %{})
+#   fails.input                                 # -> 1.25
+#   prop.check(prop.floats(-3, -1), fn(x) -> x > -2.5, %{}).input    # -> -2.5
 let floats = fn(lo, hi) {
   let target = if lo > 0 { lo } else if hi < 0 { hi } else { 0 }
+  let toward = fn(x) -> map(range(1, 9), fn(k) -> x - (x - target) / 2 ** k)
   _gen(fn(r, _size) -> lo + random.float(r) * (hi - lo),
-       fn(x) -> filter(uniq([target, round(x), round(x, 1)]), fn(c) -> c != x and c >= lo and c < hi))
+       fn(x) -> filter(uniq([target, round(x), round(x, 1), round(x, 2), ...toward(x)]),
+                       fn(c) -> c >= lo and c < hi and abs(c - target) < abs(x - target)))
 }
 
 # A generator of true and false; shrinks toward false.
@@ -164,6 +173,7 @@ let tuple = fn(gs) -> %{
 }
 
 # A map with a generated value per key: record(%{name: strings(), age: ints(0, 120)}).
+#   prop.sample(prop.record(%{n: prop.ints(1, 1), b: prop.constant(true)}), 1)   # -> [%{n: 1, b: true}]
 let record = fn(spec) {
   let names = keys(spec)
   let t = tuple(map(names, fn(k) -> spec[k]))
@@ -175,6 +185,8 @@ let record = fn(spec) {
 let map_gen = fn(g, f) -> %{draw: g.draw, shrink: g.shrink, view: fn(raw) -> f(g.view(raw))}
 
 # Only values satisfying `pred` (gives up after 1000 rejected draws in a row).
+#   all(prop.sample(prop.such_that(prop.ints(0, 10), fn(n) -> n % 2 == 0), 20), fn(n) -> n % 2 == 0)   # -> true
+#   prop.sample(prop.such_that(prop.ints(0, 10), fn(n) -> n > 10), 1)   # -> error: no value satisfied the predicate
 let such_that = fn(g, pred) -> %{
   draw: fn(r, size) {
     for _try in range(1000) {
@@ -288,6 +300,10 @@ let _shrink = fn(g, prop, raw, reason, limit) {
 # Run a property; never raises. Returns %{ok: true, runs} or
 # %{ok: false, input, original, reason, shrinks, tests, seed}.
 #   prop.check(prop.ints(0, 100), fn(n) -> n < 10, %{}).input   # -> 10
+#   prop.check(prop.ints(0, 100), fn(n) -> n < 10 or error("big"), %{}).reason   # -> "raised: big"
+# Lists of numbers also shrink by trading between elements, keeping the sum,
+# so "the sum is at most 100" fails with two numbers, not fifteen:
+#   prop.check(prop.lists(prop.ints(0, 100)), fn(xs) -> sum(xs) <= 100, %{}).input   # -> [100, 1]
 let check = fn(g, prop, opts) {
   let o = %{..._DEFAULTS, ...opts}
   let r = random.rng(o.seed)
@@ -306,6 +322,8 @@ let check = fn(g, prop, opts) {
 
 # A one-paragraph description of a `check` result: how many cases passed,
 # or the minimal failing case, its error and the seed to replay it.
+#   let res = prop.check(prop.ints(0, 100), fn(n) -> n < 10, %{})
+#   contains_text(prop.report(res), "input:    10   <- shrunk")    # -> true
 let report = fn(res) {
   let note = if res.shrinks == 0 { "" } else {
     "   <- shrunk {res.shrinks} time{if res.shrinks == 1 { "" } else { "s" }} from {_show(res.original)}"
