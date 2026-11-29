@@ -314,6 +314,13 @@ best ending with `best` (`"THE END (the ship is safe"`).
     at move 24, not 25, because the boathouse is two moves away and the
     tide turns at 25. So `lost` now also counts the moves to the
     boathouse while the tide is still out.
+  - It also counts the wreck at move 40.
+    `lighthouse.moves_needed(g)` is a lower bound on what lighting the
+    lamp still takes: fetch what isn't carried or already in the lamp
+    room, in the better order, then climb, fill and light. It uses the
+    exits open now, and the barred door counts an extra move from inside.
+    Over 200 late random states it matched the solver every time, and from
+    the start it is exactly the solver's 12.
 
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some

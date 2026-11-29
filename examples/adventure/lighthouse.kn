@@ -159,7 +159,7 @@ let hints = [
 # can be cut off: the cave itself is always open from the beach.) You must be
 # in the boathouse by move TIDE_TURNS; inside, the bar is on your side. The
 # solver in tests/kiln/solve_test.kn checks that this is exact.
-let lost = fn(g) {
+let _cut_off = fn(g) {
   if g.room == "boathouse" or not contains(g.items.boathouse, "oil") or flag(g, "boathouse_open") { return nil }
   if not flag(g, "tide_out") {
     return "The oil is shut in the boathouse: the tide has closed the cave, and the door is barred from the inside."
@@ -167,6 +167,71 @@ let lost = fn(g) {
   let way = route(g, "boathouse")
   if way != nil and g.moves + len(way) <= TIDE_TURNS { return nil }
   "The oil is shut in the boathouse, and the tide will turn before you can get there."
+}
+
+# The wreck (turn 49): the fewest moves that could still light the lamp, as
+# a lower bound. Each thing the lamp needs (the oil, unless it's in already,
+# and the tinderbox) that isn't carried or lying in the lamp room has to be
+# fetched, one move to take it, in the better of the two orders. Then up to
+# the lamp room, one move to fill and one to light. Distances use the exits
+# open now, plus the boathouse door from the inside (a move to unbar it, then
+# one to go through):
+# exits only close (the tide) or open from the boathouse, so no real way is
+# shorter. If even this ends after move WRECK, the ship is lost.
+let _steps = fn(g, from, to) {
+  # [cost, room, exit] for the ways out of a room: going through the barred
+  # door from inside costs a move to unbar it first.
+  let ways = fn(room) -> entries(rooms[room].exits) |> flat_map(fn([_way, exit]) -> match exit {
+    %{needs: "boathouse_open", to} if not flag(g, "boathouse_open") -> if room == "boathouse" { [[2, to]] } else { [] }
+    %{needs, to} -> if flag(g, needs) { [[1, to]] } else { [] }
+    to -> [[1, to]]
+  })
+  # Seven rooms: relax every edge until nothing gets shorter.
+  let dist = %{}
+  dist[from] = 0
+  let changed = true
+  while changed {
+    changed = false
+    for room in keys(dist) {
+      for [cost, next] in ways(room) {
+        if not has(dist, next) or dist[room] + cost < dist[next] {
+          dist[next] = dist[room] + cost
+          changed = true
+        }
+      }
+    }
+  }
+  dist[to]     # nil if it can't be reached
+}
+
+let _where = fn(g, id) -> find(keys(g.items), fn(r) -> contains(g.items[r], id))
+
+let moves_needed = fn(g) {
+  let needs = filter(if flag(g, "lamp_filled") { ["tinderbox"] } else { ["oil", "tinderbox"] },
+                     fn(id) -> not carrying(g, id) and _where(g, id) != "lamp_room")
+  let stops = map(needs, fn(id) -> _where(g, id))
+  let orders = if len(stops) == 2 { [stops, [stops[1], stops[0]]] } else { [stops] }
+  let costs = orders |> map(fn(order) {
+    let legs = [g.room, ...order, "lamp_room"]
+    let total = 0
+    for i in range(len(legs) - 1) {
+      let d = _steps(g, legs[i], legs[i + 1])
+      if d == nil { return nil }
+      total = total + d
+    }
+    total
+  }) |> filter(fn(c) -> c != nil)
+  if costs == [] { return nil }
+  min(costs) + len(needs) + (if flag(g, "lamp_filled") { 0 } else { 1 }) + 1
+}
+
+let lost = fn(g) {
+  let cut = _cut_off(g)
+  if cut != nil { return cut }
+  let need = moves_needed(g)
+  if need != nil and g.moves + need <= WRECK { return nil }
+  if need == nil { return "What the lamp needs is shut in the boathouse, and the tide has closed the cave." }
+  "Even the quickest way to light the lamp now takes {need} more moves, and the ship will hit the rocks at move {WRECK}."
 }
 let best = "THE END (the ship is safe"
 

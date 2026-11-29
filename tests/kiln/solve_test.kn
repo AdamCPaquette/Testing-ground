@@ -132,3 +132,86 @@ test("from random openings, lost agrees with the solver", fn() {
     g.over or agrees(g)
   })
 })
+
+# -- the wreck (turn 49) ---------------------------------------------------------------
+#
+# lost also counts the moves left before the wreck at move 40, using a
+# lower bound on what lighting the lamp still takes (lighthouse.moves_needed).
+
+let LH = import "../../examples/adventure/lighthouse"
+# The hints' winning route, one command at a time.
+let HINTED = {
+  let g = engine.new_game(lighthouse)
+  let out = []
+  while not g.over { for c in engine.hint_commands(g) { push(out, c); engine.step(g, c) } }
+  out
+}
+
+test("moves_needed counts the fetching, the climb, the fill and the light", fn() {
+  let g = engine.new_game(lighthouse)
+  # From the beach: the oil first (boathouse, 2 by the cave, +1 to take),
+  # then the tinderbox (cottage: unbar, west, north is 3, +1), up to the lamp
+  # (3), fill and light (2). That's the solver's 12: here the bound is exact.
+  assert_eq(LH.moves_needed(g), 12)
+  assert_eq(len(solve.solve(g).path), 12)
+  for c in slice(HINTED, 0, len(HINTED) - 1) { engine.step(g, c) }
+  assert_eq([g.room, LH.moves_needed(g)], ["lamp_room", 1])   # just the light
+  # Things lying in the lamp room needn't be carried.
+  engine.step(g, "drop tinderbox")
+  assert_eq(LH.moves_needed(g), 1)
+})
+
+test("lost turns on at exactly the last move the wreck allows", fn() {
+  # Follow the hints for k commands, then wait: the switch is at move
+  # WRECK - moves_needed, and the solver agrees on both sides of it.
+  for k in [0, 4, 8] {
+    let g = engine.new_game(lighthouse)
+    for c in slice(HINTED, 0, k) { engine.step(g, c) }
+    # (From the start, the tide shuts the oil in first: lost for that reason.)
+    while engine.lost(g) == nil and not g.over { engine.step(g, "wait") }
+    assert(not g.over)
+    let why = engine.lost(g)
+    if starts_with(why, "Even") {
+      assert_eq(g.moves + LH.moves_needed(g), LH.WRECK + 1, "k={k}")
+    }
+    agrees(g)
+    engine.step(g, "undo")
+    agrees(g)
+  }
+})
+
+test("from late openings, lost agrees with the solver", fn() {
+  # A hinted prefix with random commands and waits mixed in, up to a random
+  # move between 20 and 39: about half of these end up lost.
+  let random = import "random"
+  let words = solve.vocabulary(lighthouse)
+  let r = random.rng(49)
+  let lost = 0
+  for _run in range(12) {
+    let g = engine.new_game(lighthouse)
+    let cmds = slice(HINTED, 0, random.int(r, 0, len(HINTED) - 1))
+    let target = random.int(r, 20, 39)
+    let i = 0
+    while not g.over and g.moves < target {
+      if i < len(cmds) and random.int(r, 1, 3) != 1 {
+        engine.step(g, cmds[i])
+        i = i + 1
+      } else { engine.step(g, random.choice(r, words)) }
+    }
+    if not g.over {
+      agrees(g)
+      if engine.lost(g) != nil { lost = lost + 1 }
+    }
+  }
+  assert(lost >= 3, "only {lost} lost states: the property isn't reaching the wreck")
+})
+
+test("the tinderbox left in the boathouse can be shut in too", fn() {
+  # Carry the oil out through the cave but leave the tinderbox behind: when
+  # the tide turns, the lamp can still be filled but never lit.
+  let [g, _r] = play(lighthouse, ["n", "e", "take tinderbox", "w", "s", "d", "e", "take oil", "drop tinderbox", "d", "u"])
+  while engine.lost(g) == nil { engine.step(g, "wait") }
+  assert_eq(g.moves, 25)
+  assert_eq(engine.lost(g), "What the lamp needs is shut in the boathouse, and the tide has closed the cave.")
+  agrees(g)
+})
