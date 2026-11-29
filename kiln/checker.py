@@ -216,6 +216,11 @@ class Checker:
         warned = False
         for i, stmt in enumerate(stmts):
             self.visit(stmt, scope)
+            if i < len(stmts) - 1 and isinstance(stmt, A.Unary) and stmt.op == "-":
+                # Turn 32: a line starting with `-` negates; it doesn't subtract.
+                self.report("warning", "this negation's value is thrown away: a line starting with "
+                            "'-x' begins a new expression (to subtract, write '- x' with a space, "
+                            "or end the line above with '-')", _first_pos(stmt))
             if warned or i == len(stmts) - 1:
                 continue
             why = self.diverges(stmt, scope)

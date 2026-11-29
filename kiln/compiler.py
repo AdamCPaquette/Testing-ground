@@ -222,6 +222,15 @@ def _logical(n):
     return and_
 
 
+def _too_big(op, a, b, line):
+    """Turn 32: Kiln numbers are always finite. A float result that overflows
+    to inf (or becomes nan), or an int too big to mix with a float, is an
+    error, as `**` overflow already was, instead of a Python crash or `inf`."""
+    def brief(x):
+        return f"a {len(str(abs(x)))}-digit integer" if x.__class__ is int and not -10**20 < x < 10**20 else _brief_show(x)
+    return KilnRuntimeError.at(line, f"{brief(a)} {op} {brief(b)} is too large for a float")
+
+
 def _binary(n):
     left, right, op, line = code(n.left), code(n.right), n.op, n.line
     fast = _NUM_OPS.get(op)
@@ -235,9 +244,15 @@ def _binary(n):
             b = right(it, env)
             ta, tb = a.__class__, b.__class__
             if (ta is int or ta is float) and (tb is int or tb is float):
-                r = a * b
-                if it.steps_left is not None and r.__class__ is int and not -_BIG < r < _BIG:
-                    it.charge(r.bit_length() // 64, "a big integer", line)
+                try:
+                    r = a * b
+                except OverflowError:
+                    raise _too_big(op, a, b, line) from None
+                if r.__class__ is int:
+                    if it.steps_left is not None and not -_BIG < r < _BIG:
+                        it.charge(r.bit_length() // 64, "a big integer", line)
+                elif r - r != 0:                  # inf or nan
+                    raise _too_big(op, a, b, line)
                 return r
             return _binary_slow(op, a, b, line, it)
         return mul
@@ -246,7 +261,13 @@ def _binary(n):
         b = right(it, env)
         ta, tb = a.__class__, b.__class__     # bools are excluded: type(True) is bool
         if (ta is int or ta is float) and (tb is int or tb is float):
-            return fast(a, b)
+            try:
+                r = fast(a, b)
+            except OverflowError:
+                raise _too_big(op, a, b, line) from None
+            if r.__class__ is float and r - r != 0:   # inf or nan
+                raise _too_big(op, a, b, line)
+            return r
         return _binary_slow(op, a, b, line, it)
     return run
 
@@ -302,22 +323,43 @@ def _binary_slow(op, a, b, line, it=None):
     if op == "/":
         if b == 0:
             raise KilnRuntimeError.at(line, "division by zero")
-        q = a / b
-        return int(q) if isinstance(a, int) and isinstance(b, int) and a % b == 0 else q
+        if isinstance(a, int) and isinstance(b, int) and a % b == 0:
+            return a // b                     # exact, even for ints too big for a float
+        try:
+            q = a / b
+        except OverflowError:
+            raise _too_big(op, a, b, line) from None
+        if q - q != 0:
+            raise _too_big(op, a, b, line)
+        return q
     if op == "%":
         if b == 0:
             raise KilnRuntimeError.at(line, "modulo by zero")
-        return a % b
+        try:
+            return a % b
+        except OverflowError:
+            raise _too_big(op, a, b, line) from None
     if op == "//":                            # floor division; int for ints (turn 13)
         if b == 0:
             raise KilnRuntimeError.at(line, "division by zero")
-        q = a // b
+        try:
+            q = a // b
+        except OverflowError:
+            raise _too_big(op, a, b, line) from None
+        if q.__class__ is float and q - q != 0:
+            raise _too_big(op, a, b, line)
         return int(q) if isinstance(q, float) and q.is_integer() and isinstance(a, int) and isinstance(b, int) else q
     if op == "**":
         return _power(a, b, line, it)
     f = _NUM_OPS.get(op)
     if f is not None:
-        return f(a, b)
+        try:
+            r = f(a, b)
+        except OverflowError:
+            raise _too_big(op, a, b, line) from None
+        if r.__class__ is float and r - r != 0:
+            raise _too_big(op, a, b, line)
+        return r
     raise KilnRuntimeError(f"unknown operator {op}")
 
 

@@ -63,7 +63,13 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 - Only `nil` and `false` are falsy.
 - `==` is typed (`1 == true` is false) but `1 == 1.0` is true.
 - Semicolons are optional. A `(` or `[` on a new line starts a new expression
-  instead of calling/indexing the previous line.
+  instead of calling/indexing the previous line. So does a `-` that hugs its
+  operand: after `let a = 5`, a line `-3` is a new expression, not `a - 3`
+  (`kiln check` warns that its value is thrown away). A spaced `- 3` on the
+  next line, or a `-` at the end of a line, still subtracts across lines.
+- Numbers are always finite. A float that would overflow to infinity
+  (`1e308 * 10`), or an integer too big to mix with a float
+  (`10 ** 400 * 1.0`), is an error, as is a literal like `1e999`.
 - `for x in xs { ... }` iterates a list (a snapshot of it) or a string's
   characters; the loop variable is fresh each iteration, so closures capture it.
 - `break`, `break value` and `continue` work in `for` and `while`. A loop

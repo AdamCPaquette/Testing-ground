@@ -119,7 +119,16 @@ class _Scanner:
                 while j < end and (src[j].isdigit() or src[j] == "_"):
                     j += 1
         text = src[i:j].replace("_", "")
-        return self._no_suffix(float(text) if is_float else int(text), i, j, end)
+        if is_float:
+            value = float(text)
+            if value == float("inf"):         # turn 32: Kiln numbers are finite
+                raise KilnSyntaxError.at(self.at(i), f"number {text} is too large for a float")
+        else:
+            try:
+                value = int(text)
+            except ValueError:                # Python refuses over 4,300 digits
+                raise KilnSyntaxError.at(self.at(i), f"integer literal of {len(text):,} digits is too long") from None
+        return self._no_suffix(value, i, j, end)
 
     def _no_suffix(self, value, i, j, end):
         if j < end and (self.src[j].isalnum() or self.src[j] == "_"):

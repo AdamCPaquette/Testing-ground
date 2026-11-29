@@ -148,21 +148,25 @@ class Parser:
             return self.unary()
         node = self.binary_level(n + 1)
         while self.peek().kind == "OP" and self.peek().value in self.LEVELS[n]:
-            if self.starts_negative_arm():
+            if self.starts_new_line_negation():
                 break
             op = self.toks[self.pos]
             self.pos += 1
             node = A.Binary(op.value, node, self.binary_level(n + 1), op.line)
         return node
 
-    def starts_negative_arm(self):
-        """True at `-NUM ->` / `-NUM |` / `-NUM if` beginning a new line: that is
-        a negative literal starting the next match arm, not a subtraction."""
-        t, num, after = self.peek(), self.peek(1), self.peek(2)
+    def starts_new_line_negation(self):
+        """True at a `-` that begins a line and is attached to what follows,
+        like `-3` or `-x`: that negates, starting a new expression. A spaced
+        `- 3` at the start of a line still subtracts from the line above.
+
+        Turn 32: a fuzzer found `let a = 5` / `-3` quietly setting a to 2.
+        Before, only `-NUM ->` (a match arm) was read as a negation. Spacing
+        is the tie-breaker because it's how the two are written: negation
+        hugs its operand, and subtraction has spaces around it."""
+        t, nxt = self.peek(), self.peek(1)
         return (t.value == "-" and t.line != self.toks[self.pos - 1].line
-                and num.kind == "NUM"
-                and ((after.kind == "OP" and after.value in ("->", "|"))
-                     or (after.kind == "KW" and after.value == "if")))
+                and nxt.line == t.line and nxt.line.col == t.line.col + 1)
 
     def unary(self):
         if self.match("OP", "-"):

@@ -78,8 +78,10 @@ class TestFuzz(unittest.TestCase):
             'push("s", 1)': "push() expects a list",
             "pop([])": "pop() of an empty list",
             "pop(%{})": "pop() expects a list",
-            "floor(1e308 * 10)": "floor(): argument out of range",
-            "sin(1e308 * 10)": "sin(): argument out of range",
+            # Turn 32: inf can't be made in Kiln any more, so these now stop at
+            # the multiplication. (The fuzz above still passes inf from Python.)
+            "floor(1e308 * 10)": "1e+308 * 10 is too large for a float",
+            "sin(1e308 * 10)": "1e+308 * 10 is too large for a float",
             "range(10 ** 30)": "range(): number too large",
         }
         for src, msg in cases.items():
