@@ -450,3 +450,25 @@ test("a locked path gets its × halfway along", fn() {
   engine.set_flag(g, "lever")
   assert(not contains_text(engine.draw_map(g, keys(world.rooms)), "×"))
 })
+
+# -- turn 41: the map's style tags --
+
+test("map_sheet tags your room, locks, Ash and the unknown", fn() {
+  let g = engine.new_game(world)
+  for c in ["take lamp", "e", "take matches", "light lamp", "w", "n"] { engine.step(g, c) }
+  let s = engine.map_sheet(g, g.visited)
+  let cells_tagged = fn(name) -> entries(s.tags) |> filter(fn([_k, t]) -> t == name)
+    |> map(fn([k, _t]) -> map(split(k, ","), num))
+  let char_at = fn([x, y]) -> s.cells[y][x]
+  assert(len(cells_tagged("lock")) > 0)
+  assert(all(cells_tagged("lock"), fn(p) -> char_at(p) == "×"))
+  assert(all(cells_tagged("note"), fn(p) -> char_at(p) == "c"))
+  let here_text = cells_tagged("here") |> map(char_at) |> join("")
+  assert(contains_text(here_text, "╔") and len(cells_tagged("dim")) > 0, here_text)
+  # The current room's name is inside the `here` area.
+  let row = find(range(s.rows), fn(y) -> contains_text(join(s.cells[y], ""), "The Yard"))
+  let x0 = index_of(join(s.cells[row], ""), "The Yard")
+  assert(all(range(x0, x0 + 8), fn(x) -> s.tags["{x},{row}"] == "here"))
+  let draw = import "draw"
+  assert_eq(engine.draw_map(g, g.visited), draw.show(s))
+})

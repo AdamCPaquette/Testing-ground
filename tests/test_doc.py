@@ -44,7 +44,7 @@ class TestDoc(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertEqual(status, 0, err + "\n(re-run: python -m kiln doc " + " ".join(MODULES) + " -o docs/api.md)")
-        self.assertIn("draw 36/36", out)
+        self.assertIn("draw 38/38", out)
 
     def test_a_module_page(self):
         with tempfile.TemporaryDirectory() as d:
@@ -150,7 +150,7 @@ class TestDoctests(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertEqual(status, 0, err)
-        self.assertIn("engine 28/28", out)
+        self.assertIn("engine 29/29", out)
 
 if __name__ == "__main__":
     unittest.main()

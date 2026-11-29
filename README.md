@@ -507,6 +507,13 @@ Standard modules (written in Kiln):
     dots, so canvases and plots come out as dot drawings, and block
     characters (`spark`, `bars`) are filled rectangles. Everything else is
     monospace text, and the colours follow light and dark mode.
+    **Tags** are a style layer over a sheet: `tag(s, x, y, w, h, name)`
+    with a name from `TAGS`: `here` (bold on a tinted background), `lock`
+    (red), `note` (an accent colour) or `dim` (grey). `show` ignores them,
+    `svg` draws them, and `crop` keeps them. `engine.map_sheet(g, known)`
+    is the map as a tagged sheet: your room is `here`, locks are `lock`, Ash
+    is a `note`, and rooms not yet seen are `dim`, as in the map at the top
+    of the adventure section.
     `docs/pictures.kn` draws the pictures in `docs/pictures/` (a test keeps
     them current):
 

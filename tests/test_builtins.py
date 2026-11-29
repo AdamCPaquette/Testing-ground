@@ -37,7 +37,7 @@ class TestDocumented(unittest.TestCase):
         self.assertIn("## The builtins", page)
         self.assertIn("#### `upper(s)` · `lower(s)`", page)
         self.assertIn("#### `slice(xs, start, end?)`", page)
-        self.assertIn("| `builtins` | 61 | 61 |", page)
+        self.assertIn("| `builtins` | 62 | 62 |", page)
 
 
 # Every value shape that tends to break things: nil, bools, zero and negative

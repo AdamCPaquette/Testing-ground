@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 28 | 28 |
+| `engine` | 29 | 29 |
 
 ## `engine`
 
@@ -191,11 +191,22 @@ let %{world} = import "game"
 engine.layout(world).glaze_room      # -> [1, 2]
 ```
 
-#### `engine.draw_map(g, known)`
+#### `engine.map_sheet(g, known)`
 
 Draw the rooms in `known` (plus a "?" for each room one exit beyond them),
 with the player's room in double lines. Stairs (up/down) are dashed, and an
-exit that is still locked has an × on it.
+exit that is still locked has an × on it. The result is a `draw` sheet,
+tagged for `draw.svg` (turn 41): your room is `here`, locks are `lock`,
+marks (Ash) are `note` and rooms you haven't seen are `dim`.
+```kiln
+let %{world} = import "game"
+let tags = values(engine.map_sheet(engine.new_game(world), ["studio"]).tags)
+[contains(tags, "here"), contains(tags, "dim"), contains(tags, "lock")]    # -> [true, true, true]
+```
+
+#### `engine.draw_map(g, known)`
+
+The map as text: `map_sheet`, shown.
 
 #### `engine.map_of(g)`
 

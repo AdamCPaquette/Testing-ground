@@ -340,8 +340,13 @@ let layout = fn(world) {
 
 # Draw the rooms in `known` (plus a "?" for each room one exit beyond them),
 # with the player's room in double lines. Stairs (up/down) are dashed, and an
-# exit that is still locked has an × on it.
-let draw_map = fn(g, known) {
+# exit that is still locked has an × on it. The result is a `draw` sheet,
+# tagged for `draw.svg` (turn 41): your room is `here`, locks are `lock`,
+# marks (Ash) are `note` and rooms you haven't seen are `dim`.
+#   let %{world} = import "game"
+#   let tags = values(engine.map_sheet(engine.new_game(world), ["studio"]).tags)
+#   [contains(tags, "here"), contains(tags, "dim"), contains(tags, "lock")]    # -> [true, true, true]
+let map_sheet = fn(g, known) {
   let world = g.world
   let pos = layout(world)
   let unknown = flat_map(known, fn(id) -> values(world.rooms[id].exits) |> map(_target))
@@ -409,12 +414,16 @@ let draw_map = fn(g, known) {
       }
     }
   }
-  for [x, y] in locks { _draw.put(s, x, y, "×") }
+  for [x, y] in locks {
+    _draw.put(s, x, y, "×")
+    _draw.tag(s, x, y, 1, 1, "lock")
+  }
   for id in shown {
     let [x, y] = at(id)
     let name = if contains(known, id) { world.rooms[id].name } else { "?" }
     let style = if id == g.room { "double" } else if contains(known, id) { "light" } else { "dashed" }
     _draw.box(s, x, y, bw, bh, style)
+    if style != "light" { _draw.tag(s, x, y, bw, bh, if style == "double" { "here" } else { "dim" }) }
     _draw.write(s, x + (bw - len(name)) // 2, y + 1, name)
   }
   # Exits join their rooms with tees (├ ╟ ┬ ╤ ...). A dashed `?` box has no
@@ -481,6 +490,7 @@ let draw_map = fn(g, known) {
     if locked {
       let [x, y] = _midpoint(points)
       _draw.put(s, x, y, "×")
+      _draw.tag(s, x, y, 1, 1, "lock")
     }
     relined(points)
   }
@@ -491,11 +501,15 @@ let draw_map = fn(g, known) {
       if contains(known, id) {
         let [x, y] = at(id)
         _draw.put(s, x + bw - 3, y, ch)
+        _draw.tag(s, x + bw - 3, y, 1, 1, "note")
       }
     }
   }
-  _draw.show(_draw.crop(s))
+  _draw.crop(s)
 }
+
+# The map as text: `map_sheet`, shown.
+let draw_map = fn(g, known) -> _draw.show(map_sheet(g, known))
 
 # The cell halfway along a path of corner points.
 let _midpoint = fn(points) {

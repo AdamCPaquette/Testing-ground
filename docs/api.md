@@ -10,7 +10,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 | `json` | 3 | 3 |
 | `random` | 8 | 8 |
 | `prop` | 18 | 18 |
-| `draw` | 36 | 36 |
+| `draw` | 38 | 38 |
 
 ## The builtins
 
@@ -1186,6 +1186,28 @@ as wide as the longest.
 ```kiln
 draw.sheet_of("ab\nc").cols    # -> 2
 draw.show(draw.sheet_of("┌┐\n└┘"))   # -> "┌┐\n└┘"
+```
+
+#### `draw.TAGS`
+
+Tags: a style layer over a sheet (turn 41). `show` ignores them; `svg`
+draws tagged cells in that style:
+```kiln
+here  the place that matters now, on a tinted background
+lock  red: something barred
+note  an accent colour: a mark worth noticing
+dim   grey: not known yet
+```
+
+*list of 4.*
+
+#### `draw.tag(s, x, y, w, h, name)`
+
+Tags a w x h area of cells (clipped to the sheet) with one of TAGS, or nil
+to clear it. Returns the sheet. A later tag replaces an earlier one.
+```kiln
+draw.tag(draw.sheet(3, 1), 0, 0, 2, 1, "lock").tags    # -> %{["0,0"]: "lock", ["1,0"]: "lock"}
+draw.tag(draw.sheet(1, 1), 0, 0, 1, 1, "loud")          # -> error: unknown tag
 ```
 
 #### `draw.svg(s)`

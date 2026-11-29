@@ -20,12 +20,23 @@ let pipeline = fn() {
   draw.box(s, 24, 4, 16, 3, "heavy")
   label(24, 4, 16, "kiln check")
   draw.link(s, 31, 2, 31, 4, "heavy")
-  draw.show(s)
+  s
 }
 
+# The Last Firing part-way through: lamp lit, the key still to find. The map
+# shows only rooms visited so far, tagged: you are `here`, unseen rooms are
+# `dim`, the locked shed is `lock`, and Ash (the cat) is a `note`.
+let mid_game = fn() {
+  let g = engine.new_game(firing.world)
+  for c in ["take lamp", "e", "take matches", "light lamp", "w", "d", "take clay", "u", "n"] { engine.step(g, c) }
+  engine.map_sheet(g, g.visited)
+}
+
+let whole = fn(world) -> fn() -> engine.map_sheet(engine.new_game(world), keys(world.rooms))
+
 let PICTURES = [
-  ["the-last-firing.svg", fn() -> engine.world_map(firing.world)],
-  ["the-keepers-light.svg", fn() -> engine.world_map(lighthouse.world)],
+  ["the-last-firing.svg", mid_game],
+  ["the-keepers-light.svg", whole(lighthouse.world)],
   ["pipeline.svg", pipeline],
 ]
 
@@ -33,7 +44,7 @@ let here = "docs/pictures/"
 let check = contains(args(), "--check")
 let stale = []
 for [name, picture] in PICTURES {
-  let svg = draw.svg(draw.sheet_of(picture()))
+  let svg = draw.svg(picture())             # each picture is a (tagged) sheet
   let path = here + name
   if check {
     if not exists(path) or read_file(path) != svg { push(stale, path) }

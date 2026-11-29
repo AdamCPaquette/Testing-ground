@@ -242,7 +242,7 @@ let scatter = fn(points, cols, rows) {
 #   draw.show(draw.write(draw.sheet(5, 1), 1, 0, "hi"))   # -> " hi"
 let sheet = fn(cols, rows) {
   if cols < 1 or rows < 1 { error("draw.sheet: size must be at least 1x1, got {cols}x{rows}") }
-  %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " ")), joins: %{}}
+  %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " ")), joins: %{}, tags: %{}}
 }
 
 # Sets one cell to `ch` (clipped if off the sheet), and returns the sheet.
@@ -562,7 +562,11 @@ let crop = fn(s) {
   let [y0, y1] = [min(map(filled, fn(p) -> p[1])), max(map(filled, fn(p) -> p[1]))]
   let out = sheet(x1 - x0 + 1, y1 - y0 + 1)
   for y in range(y0, y1 + 1) {
-    for x in range(x0, x1 + 1) { out.cells[y - y0][x - x0] = s.cells[y][x] }
+    for x in range(x0, x1 + 1) {
+      out.cells[y - y0][x - x0] = s.cells[y][x]
+      let t = (s.tags or %{})["{x},{y}"]
+      if t != nil { out.tags["{x - x0},{y - y0}"] = t }
+    }
   }
   out
 }
@@ -589,6 +593,35 @@ let _xml = fn(t) -> join(map(chars(t), fn(c) -> _XML[c] or c), "")
 # Braille dot positions as [column, row, bit].
 let _BRAILLE_DOTS = [[0, 0, 1], [0, 1, 2], [0, 2, 4], [1, 0, 8], [1, 1, 16], [1, 2, 32], [0, 3, 64], [1, 3, 128]]
 
+# Tags: a style layer over a sheet (turn 41). `show` ignores them; `svg`
+# draws tagged cells in that style:
+#   here  the place that matters now, on a tinted background
+#   lock  red: something barred
+#   note  an accent colour: a mark worth noticing
+#   dim   grey: not known yet
+let TAGS = ["here", "lock", "note", "dim"]
+let _TAG_STYLE = ".tint\{fill:#ddf4ff\}.ln.lock,.dt.lock\{stroke:#cf222e\}.tx .lock,.bk.lock\{fill:#cf222e;font-weight:bold\}" +
+  ".ln.note\{stroke:#8250df\}.tx .note\{fill:#8250df;font-weight:bold\}.ln.dim\{stroke:#8c959f\}.tx .dim\{fill:#8c959f\}" +
+  ".tx .here\{font-weight:bold\}" +
+  "@media (prefers-color-scheme:dark)\{.tint\{fill:#0c2d6b\}.ln.lock\{stroke:#ff7b72\}.tx .lock\{fill:#ff7b72\}" +
+  ".ln.note\{stroke:#d2a8ff\}.tx .note\{fill:#d2a8ff\}.ln.dim\{stroke:#6e7681\}.tx .dim\{fill:#6e7681\}\}"
+
+# Tags a w x h area of cells (clipped to the sheet) with one of TAGS, or nil
+# to clear it. Returns the sheet. A later tag replaces an earlier one.
+#   draw.tag(draw.sheet(3, 1), 0, 0, 2, 1, "lock").tags    # -> %{["0,0"]: "lock", ["1,0"]: "lock"}
+#   draw.tag(draw.sheet(1, 1), 0, 0, 1, 1, "loud")          # -> error: unknown tag
+let tag = fn(s, x, y, w, h, name) {
+  if name != nil and not contains(TAGS, name) {
+    error("draw.tag: unknown tag {repr(name)}; try one of {join(TAGS, ", ")}")
+  }
+  for ty in range(max([0, y]), min([s.rows, y + h])) {
+    for tx in range(max([0, x]), min([s.cols, x + w])) {
+      if name == nil { remove(s.tags, "{tx},{ty}") } else { s.tags["{tx},{ty}"] = name }
+    }
+  }
+  s
+}
+
 # A sheet as an SVG image. Line characters are drawn as strokes, not with a
 # font, so boxes join exactly at any size: each arm of a character is a
 # stroke from the cell's centre to its edge, light thin, heavy thick and
@@ -601,11 +634,19 @@ let _BRAILLE_DOTS = [[0, 0, 1], [0, 1, 2], [0, 2, 4], [1, 0, 8], [1, 1, 16], [1,
 #   contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
 let svg = fn(s) {
   let [cw, ch] = [10, 20]
-  let paths = %{["1"]: [], ["2"]: [], ["3"]: [], dash: [], dots: [], blocks: []}
+  let paths = %{}                       # "kind|tag" -> path data pieces
   let texts = []
+  let tags = s.tags or %{}
+  let tag = nil                         # the current cell's tag
+  let add = fn(kind, d) {
+    let key = "{kind}|{tag or ""}"
+    if not has(paths, key) { paths[key] = [] }
+    push(paths[key], d)
+  }
   for y in range(s.rows) {
     for x in range(s.cols) {
       let c = s.cells[y][x]
+      tag = tags["{x},{y}"]
       let [mx, my] = [x * cw + cw // 2, y * ch + ch // 2]
       let code = ord(c)
       # Braille and block characters are drawn too, as dots and rectangles,
@@ -613,20 +654,20 @@ let svg = fn(s) {
       if code >= 10240 and code < 10496 {
         let bits = code - 10240
         for [dx, dy, bit] in _BRAILLE_DOTS {
-          if (bits // bit) % 2 == 1 { push(paths.dots, "M{x * cw + 3 + dx * 4} {y * ch + 4 + dy * 4}h0") }
+          if (bits // bit) % 2 == 1 { add("dots", "M{x * cw + 3 + dx * 4} {y * ch + 4 + dy * 4}h0") }
         }
         continue
       }
       if code >= 9601 and code <= 9615 {
         # ▁..█ fill from the bottom in eighths; ▉..▏ fill from the left.
         let [bw, bh] = if code <= 9608 { [cw, ch * (code - 9600) // 8] } else { [cw * (9616 - code) // 8, ch] }
-        push(paths.blocks, "M{x * cw} {y * ch + ch - bh}h{bw}v{bh}h{-bw}z")
+        add("blocks", "M{x * cw} {y * ch + ch - bh}h{bw}v{bh}h{-bw}z")
         continue
       }
       match [arms(c), _DASHED[c]] {
-        [nil, "h"] -> push(paths.dash, "M{x * cw} {my}h{cw}")
-        [nil, "v"] -> push(paths.dash, "M{mx} {y * ch}v{ch}")
-        [nil, _] if c != " " -> push(texts, [mx, y * ch + 15, c])
+        [nil, "h"] -> add("dash", "M{x * cw} {my}h{cw}")
+        [nil, "v"] -> add("dash", "M{mx} {y * ch}v{ch}")
+        [nil, _] if c != " " -> push(texts, [mx, y * ch + 15, c, tag])
         [nil, _] -> nil
         [a, _] -> {
           # The arms: up, right, down, left, as [dx, dy] to the cell's edge.
@@ -645,36 +686,45 @@ let svg = fn(s) {
               for [off, mine, other] in [[-2, side_lo, side_hi], [2, side_hi, side_lo]] {
                 let reach = if mine > 0 { 2 } else if other > 0 and a[(i + 2) % 4] == 0 { -2 } else { 0 }
                 let [sx, sy] = if dx == 0 { [mx + off, my + sgn * reach] } else { [mx + sgn * reach, my + off] }
-                push(paths["3"], "M{sx} {sy}L{mx + dx + if dx == 0 { off } else { 0 }} {my + dy + if dy == 0 { off } else { 0 }}")
+                add("3", "M{sx} {sy}L{mx + dx + if dx == 0 { off } else { 0 }} {my + dy + if dy == 0 { off } else { 0 }}")
               }
             } else if w > 0 {
               # A single line meeting a double one starts at its outer stroke.
               let gap = if max([side_lo, side_hi, a[(i + 2) % 4]]) == 3 { 2 } else { 0 }
-              push(paths[str(w)], "M{mx + sgn * gap * abs(dx) // max([1, abs(dx)])} {my + sgn * gap * abs(dy) // max([1, abs(dy)])}l{dx - sgn * gap * abs(dx) // max([1, abs(dx)])} {dy - sgn * gap * abs(dy) // max([1, abs(dy)])}")
+              add(str(w), "M{mx + sgn * gap * abs(dx) // max([1, abs(dx)])} {my + sgn * gap * abs(dy) // max([1, abs(dy)])}l{dx - sgn * gap * abs(dx) // max([1, abs(dx)])} {dy - sgn * gap * abs(dy) // max([1, abs(dy)])}")
             }
           }
         }
       }
     }
   }
-  let stroke = fn(d, width, extra) -> if len(d) == 0 { "" } else {
-    "<path class=\"ln\" stroke-width=\"{width}\"{extra} d=\"{join(d, "")}\"/>"
-  }
+  # Untagged pieces first, then each tag's, in a fixed order.
+  let names = ["", ...sort(uniq(values(tags)))]
+  let kinds = [["1", "ln", " stroke-width=\"1.5\""], ["2", "ln", " stroke-width=\"3\""],
+               ["3", "ln", " stroke-width=\"1.2\""], ["dash", "ln", " stroke-width=\"1.5\" stroke-dasharray=\"3 3\""],
+               ["dots", "dt", ""], ["blocks", "bk", ""]]
+  let shapes = flat_map(kinds, fn([kind, cls, extra]) -> names
+    |> filter(fn(t) -> has(paths, "{kind}|{t}"))
+    |> map(fn(t) -> "<path class=\"{cls}{if t == "" { "" } else { " " + t }}\"{extra} d=\"{join(paths["{kind}|{t}"], "")}\"/>"))
   let text = if len(texts) == 0 { "" } else {
-    let parts = map(texts, fn([tx, ty, c]) -> "<text x=\"{tx}\" y=\"{ty}\">{_xml(c)}</text>")
+    let parts = map(texts, fn([tx, ty, c, t]) -> "<text{if t == nil { "" } else { " class=\"{t}\"" }} x=\"{tx}\" y=\"{ty}\">{_xml(c)}</text>")
     "<g class=\"tx\">{join(parts, "")}</g>"
+  }
+  # A `here` tag also tints its area: one rectangle round all its cells.
+  let here = entries(tags) |> filter(fn([_k, t]) -> t == "here") |> map(fn([k, _t]) -> map(split(k, ","), num))
+  let tint = if len(here) == 0 { "" } else {
+    let [x0, x1] = [min(map(here, fn(p) -> p[0])), max(map(here, fn(p) -> p[0]))]
+    let [y0, y1] = [min(map(here, fn(p) -> p[1])), max(map(here, fn(p) -> p[1]))]
+    "<rect class=\"tint\" x=\"{x0 * cw + cw // 2}\" y=\"{y0 * ch + ch // 2}\" width=\"{(x1 - x0) * cw}\" height=\"{(y1 - y0) * ch}\"/>"
   }
   join([
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {s.cols * cw} {s.rows * ch}\" width=\"{s.cols * cw}\" height=\"{s.rows * ch}\">",
     "<style>.ln\{fill:none;stroke:#1f2328;stroke-linecap:square\}.tx\{fill:#1f2328;font:15px ui-monospace,Menlo,Consolas,monospace;text-anchor:middle\}" +
       ".dt\{fill:none;stroke:#1f2328;stroke-width:2.6;stroke-linecap:round\}.bk\{fill:#1f2328\}" +
-      "@media (prefers-color-scheme:dark)\{.ln,.dt\{stroke:#e6edf3\}.tx,.bk\{fill:#e6edf3\}\}</style>",
-    stroke(paths["1"], "1.5", ""),
-    stroke(paths["2"], "3", ""),
-    stroke(paths["3"], "1.2", ""),
-    stroke(paths.dash, "1.5", " stroke-dasharray=\"3 3\""),
-    if len(paths.dots) == 0 { "" } else { "<path class=\"dt\" d=\"{join(paths.dots, "")}\"/>" },
-    if len(paths.blocks) == 0 { "" } else { "<path class=\"bk\" d=\"{join(paths.blocks, "")}\"/>" },
+      "@media (prefers-color-scheme:dark)\{.ln,.dt\{stroke:#e6edf3\}.tx,.bk\{fill:#e6edf3\}\}" +
+      (if len(tags) == 0 { "" } else { _TAG_STYLE }) + "</style>",
+    tint,
+    ...shapes,
     text,
     "</svg>",
   ] |> filter(fn(p) -> p != ""), "\n") + "\n"

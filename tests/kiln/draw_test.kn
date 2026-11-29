@@ -294,3 +294,44 @@ test("svg: every braille pattern a canvas makes becomes dots, matching its bits"
   }))
   assert_eq(len(split(dots, "M")) - 1, set)
 })
+
+# -- turn 41: tags, a style layer for svg --
+
+test("tag marks an area, clipped, and nil clears it", fn() {
+  let s = draw.sheet(3, 2)
+  draw.tag(s, 2, 1, 5, 5, "lock")                    # clipped to the one cell
+  assert_eq(s.tags, %{["2,1"]: "lock"})
+  draw.tag(s, -1, 0, 2, 1, "dim")
+  assert_eq(s.tags, %{["2,1"]: "lock", ["0,0"]: "dim"})
+  draw.tag(s, 0, 0, 3, 2, nil)
+  assert_eq(s.tags, %{})
+  assert(contains_text(try(draw.tag, s, 0, 0, 1, 1, "loud").err, "try one of here, lock, note, dim"))
+  assert_eq(draw.show(draw.tag(draw.write(draw.sheet(2, 1), 0, 0, "ab"), 0, 0, 2, 1, "note")), "ab")   # show ignores tags
+})
+
+test("crop keeps tags, moved with their cells", fn() {
+  let s = draw.write(draw.sheet(5, 3), 2, 1, "xy")
+  draw.tag(s, 3, 1, 1, 1, "lock")
+  draw.tag(s, 0, 0, 1, 1, "dim")                     # on a blank cell that is cropped away
+  assert_eq(draw.crop(s).tags, %{["1,0"]: "lock"})
+})
+
+test("svg draws tagged cells in their style", fn() {
+  let s = draw.sheet_of("┌─┐\n│x│\n└─┘")
+  let plain = draw.svg(s)
+  assert(not contains_text(plain, ".tint"), "no tag styles without tags")
+  draw.tag(s, 0, 0, 3, 3, "here")
+  draw.tag(s, 1, 1, 1, 1, "lock")
+  let svg = draw.svg(s)
+  assert(contains_text(svg, "<rect class=\"tint\" x=\"5\" y=\"10\" width=\"20\" height=\"40\"/>"), svg)
+  assert(contains_text(svg, "<path class=\"ln here\" stroke-width=\"1.5\""), svg)
+  assert(contains_text(svg, "<text class=\"lock\" x=\"15\" y=\"35\">x</text>"), svg)
+  assert(contains_text(svg, "prefers-color-scheme:dark"))
+  # Untagged strokes come first, then each tag's, so plain pictures don't change.
+  let t = draw.sheet_of("─━\n╌⣿\n▄ ")
+  draw.tag(t, 0, 0, 2, 3, "dim")
+  let dim = draw.svg(t)
+  for cls in ["ln dim\" stroke-width=\"1.5\"", "ln dim\" stroke-width=\"3\"", "ln dim\" stroke-width=\"1.5\" stroke-dasharray", "dt dim", "bk dim"] {
+    assert(contains_text(dim, "class=\"{cls}"), cls)
+  }
+})
