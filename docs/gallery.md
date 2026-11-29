@@ -1,0 +1,245 @@
+A gallery of text graphics, drawn by Kiln. Like the tour, this file is a
+notebook: `python -m kiln notebook docs/gallery.kn` runs it and writes
+docs/gallery.md, and a test re-runs it with `--check`. Every picture below is
+a string built by `kiln/lib/draw.kn`, which is itself written in Kiln.
+Braille characters give each text cell 2x4 pixels.
+
+## Sparklines
+
+One block character per number. Here are the first Fibonacci numbers, and a
+day of made-up temperatures.
+
+```kiln
+let draw = import "draw"
+let fib = fn(n) -> if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+print(draw.spark(map(range(16), fib)))
+print(draw.spark([11, 10, 9, 9, 10, 13, 16, 19, 21, 22, 22, 20, 17, 14, 12]))
+```
+
+```text
+▁▁▁▁▁▁▁▁▁▁▂▂▃▄▅█
+▂▂▁▁▂▃▅▆▇██▇▅▄▃
+```
+
+## Bar charts
+
+Letter frequencies in a pangram, the five most common, drawn with eighth-block
+characters so bar ends are smooth.
+
+```kiln
+let text = "sphinx of black quartz judge my vow and the quick brown fox jumps over the lazy dog"
+let counts = tally(filter(chars(text), fn(ch) -> ch != " "))
+let top = take(sort_by(entries(counts), fn([ch, n]) -> [-n, ch]), 5)
+print(draw.bars(top, 30))
+```
+
+```text
+o │██████████████████████████████ 6
+a │████████████████████ 4
+e │████████████████████ 4
+u │████████████████████ 4
+d │███████████████ 3
+```
+
+## A histogram
+
+The sum of three dice, rolled 2000 times with a seeded generator: the bell
+curve appears on its own.
+
+```kiln
+let random = import "random"
+let r = random.rng(2026)
+let rolls = map(range(2000), fn(_i) -> random.int(r, 1, 6) + random.int(r, 1, 6) + random.int(r, 1, 6))
+print(draw.bars(map(range(3, 19), fn(s) -> [s, count(rolls, fn(x) -> x == s)]), 36))
+```
+
+```text
+3  │█▍ 11
+4  │███▋ 29
+5  │█████▉ 47
+6  │██████████▋ 86
+7  │█████████████████▊ 143
+8  │██████████████████████▍ 180
+9  │█████████████████████████▊ 207
+10 │████████████████████████████████████ 290
+11 │███████████████████████████████▋ 255
+12 │█████████████████████████████▏ 235
+13 │██████████████████████▌ 181
+14 │████████████████▉ 136
+15 │█████████████▊ 111
+16 │██████▋ 53
+17 │███▍ 27
+18 │█▏ 9
+```
+
+## Plotting functions
+
+`plot` samples each function once per pixel column and picks a y range that
+fits. `sin`, `cos`, `pi` and `tau` arrived with the draw module.
+
+```kiln
+print(draw.plot([sin, cos], 0, tau, 60, 10))
+```
+
+```text
+ 1.0 ┤⠉⠉⠑⠒⠤⣀⠀⠀⠀⢀⡠⠔⠒⠉⠉⠉⠉⠑⠒⠤⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⠤⠒⠊⠉⠉
+     ┤⠀⠀⠀⠀⠀⠀⢉⠦⣊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⠔⠉⠀⠀⠀⠀⠀⠀
+     ┤⠀⠀⠀⠀⢀⠔⠁⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀
+     ┤⠀⠀⡠⠊⠁⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+     ┤⢠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+     ┤⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊
+     ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡠⠊⠀⠀
+     ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⢄⡀⠀⢀⠤⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠔⠁⠀⠀⠀⠀
+     ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠢⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡨⠶⢅⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡠⠒⠁⠀⠀⠀⠀⠀⠀
+-1.0 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠒⠢⠤⣀⣀⣀⣀⠤⠔⠒⠉⠀⠀⠀⠉⠒⠤⢄⣀⣀⣀⣀⠤⠔⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀
+     └────────────────────────────────────────────────────────────
+      0                                                       6.28
+```
+
+## A damped spring
+
+```kiln
+print(draw.plot([fn(t) -> exp(-t / 3) * cos(3 * t)], 0, 10, 60, 8))
+```
+
+```text
+  1.0 ┤⠑⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+      ┤⠀⢱⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+      ┤⠀⠀⢇⠀⠀⠀⠀⠀⠀⠀⠀⡠⠒⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+      ┤⠀⠀⠸⡀⠀⠀⠀⠀⠀⠀⡰⠁⠀⠀⠱⡀⠀⠀⠀⠀⠀⠀⠀⡠⠤⠤⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+      ┤⠀⠀⠀⢇⠀⠀⠀⠀⠀⡰⠁⠀⠀⠀⠀⠱⡀⠀⠀⠀⠀⢀⠜⠀⠀⠀⠀⠑⢄⠀⠀⠀⠀⢀⠤⠒⠉⠉⠉⠒⠤⣀⡀⠀⢀⣀⡠⠤⠒⠒⠒⠒⠤⠤⣀⣀⣀⣀⡠⠤
+      ┤⠀⠀⠀⠸⡀⠀⠀⠀⢠⠃⠀⠀⠀⠀⠀⠀⠑⡄⠀⠀⡠⠃⠀⠀⠀⠀⠀⠀⠀⠉⠒⠒⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+      ┤⠀⠀⠀⠀⢣⠀⠀⢀⠎⠀⠀⠀⠀⠀⠀⠀⠀⠈⠑⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+-0.71 ┤⠀⠀⠀⠀⠀⢣⣀⠎⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+      └────────────────────────────────────────────────────────────
+       0                                                         10
+```
+
+## Lines and circles
+
+Free drawing on a canvas, in pixel coordinates: a star of lines inside a
+circle.
+
+```kiln
+let c = draw.canvas(30, 12)
+let [cx, cy, radius] = [30, 24, 22]
+draw.circle(c, cx, cy, radius)
+let corners = map(range(5), fn(i) -> {
+  let a = tau * i / 5 - pi / 2
+  [cx + radius * cos(a), cy + radius * sin(a)]
+})
+draw.path(c, map([0, 2, 4, 1, 3, 0], fn(i) -> corners[i]))
+print(draw.render(c))
+```
+
+```text
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠤⠤⡤⠤⢄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⣠⠒⠉⠁⠀⠀⡸⠸⡀⠀⠀⠉⠑⢢⡀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⡠⠊⠀⠀⠀⠀⠀⢠⠃⠀⢣⠀⠀⠀⠀⠀⠈⠢⡀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀⠀⡎⠀⠀⠈⡆⠀⠀⠀⠀⠀⠀⠑⡄⠀⠀⠀⠀
+⠀⠀⠀⠀⢸⠶⡒⠒⠒⠒⠒⠒⡺⠒⠒⠒⠒⠺⡒⠒⠒⠒⠒⠒⡲⢾⠀⠀⠀⠀
+⠀⠀⠀⠀⡇⠀⠈⠒⢄⠀⠀⢀⠇⠀⠀⠀⠀⠀⢣⠀⠀⢀⠔⠊⠀⠀⡇⠀⠀⠀
+⠀⠀⠀⠀⡇⠀⠀⠀⠀⠉⠢⣜⠀⠀⠀⠀⠀⠀⢘⡤⠊⠁⠀⠀⠀⠀⡇⠀⠀⠀
+⠀⠀⠀⠀⢱⠀⠀⠀⠀⠀⢰⠁⠑⠢⡀⠀⡠⠔⠁⢱⠀⠀⠀⠀⠀⢰⠁⠀⠀⠀
+⠀⠀⠀⠀⠈⢆⠀⠀⠀⢀⠇⠀⠀⣀⠜⠙⢄⡀⠀⠀⢇⠀⠀⠀⢀⠎⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠣⡀⠀⡜⢀⠤⠊⠀⠀⠀⠀⠈⠢⢄⠘⡄⠀⡠⠃⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠈⠲⣓⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⢑⡳⠊⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠑⠒⠤⠤⠤⠤⠔⠒⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀
+```
+
+## The Mandelbrot set
+
+Plain characters this time, shaded by how fast each point escapes.
+
+```kiln
+let shades = " .:-=+*#%@"
+let escape = fn(x0, y0) {
+  let [x, y, i] = [0, 0, 0]
+  while i < 30 and x * x + y * y <= 4 {
+    let t = x * x - y * y + x0
+    y = 2 * x * y + y0
+    x = t
+    i = i + 1
+  }
+  i
+}
+for row in range(16) {
+  let y = -1.2 + (row + 0.5) * 2.4 / 16
+  print(join(map(range(64), fn(col) -> {
+    let i = escape(-2.1 + col * 2.7 / 63, y)
+    if i == 30 { "@" } else { shades[floor(i / 30 * 9)] }
+  }), ""))
+}
+```
+
+```text
+                                       .....:.......            
+                                 ...........::===:.......       
+                            .............::-@@@@+#:........     
+                        ..........:--=::+--=*@@@*=--=::::::..   
+                   ..............::-=@@@@@@@@@@@@@@@@@@@@+:.... 
+           ........:-::::=::::::-+@@@@@@@@@@@@@@@@@@@@@@@@*=:...
+     ............:::-=@@@@@@@@--@@@@@@@@@@@@@@@@@@@@@@@@@@@@....
+   ..........:::-@**@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@:.....
+   ..........:::-@**@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@:.....
+     ............:::-=@@@@@@@@--@@@@@@@@@@@@@@@@@@@@@@@@@@@@....
+           ........:-::::=::::::-+@@@@@@@@@@@@@@@@@@@@@@@@*=:...
+                   ..............::-=@@@@@@@@@@@@@@@@@@@@+:.... 
+                        ..........:--=::+--=*@@@*=--=::::::..   
+                            .............::-@@@@+#:........     
+                                 ...........::===:.......       
+                                       .....:.......            
+```
+
+## The Game of Life
+
+A glider on a small wrapping board, drawn with `bitmap`, which turns a grid
+into braille. Every four generations it moves one cell down and right; here
+are generations 0, 4, 8, ... 24.
+
+```kiln
+let size = 12
+let board = map(range(size), fn(y) -> map(range(size), fn(x) -> contains([[1, 0], [2, 1], [0, 2], [1, 2], [2, 2]], [x, y])))
+let neighbours = fn(b, x, y) -> count(
+  [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]],
+  fn([dx, dy]) -> b[(y + dy + size) % size][(x + dx + size) % size])
+let step = fn(b) -> map(range(size), fn(y) -> map(range(size), fn(x) -> {
+  let n = neighbours(b, x, y)
+  n == 3 or (n == 2 and b[y][x])
+}))
+let frames = [board]
+for _i in range(24) { push(frames, step(frames[len(frames) - 1])) }
+let pictures = map(range(0, 25) |> filter(fn(g) -> g % 4 == 0), fn(g) -> lines(draw.bitmap(frames[g])))
+for r in range(len(pictures[0])) {
+  print(join(map(pictures, fn(p) -> p[r]), "  "))
+}
+```
+
+```text
+⠬⠆⠀⠀⠀⠀  ⢀⣢⠀⠀⠀⠀  ⠀⠠⡀⠀⠀⠀  ⠀⠀⡀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠉⠁⠀⠀⠀  ⠀⠐⠚⠀⠀⠀  ⠀⠀⠬⠆⠀⠀  ⠀⠀⢀⣢⠀⠀  ⠀⠀⠀⠠⡀⠀
+⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠀⠀⠀  ⠀⠀⠀⠉⠁⠀
+```
+
+## A random walk
+
+A thousand steps with a seeded generator, as a sparkline of every 20th
+position and as a scatter plot of the whole path.
+
+```kiln
+let walker = random.rng(7)
+let pos = [0]
+for _i in range(1000) { push(pos, pos[len(pos) - 1] + random.choice(walker, [-1, 1])) }
+print(draw.spark(map(filter(range(1001), fn(i) -> i % 20 == 0), fn(i) -> pos[i])))
+print(draw.scatter(map(enumerate(pos), fn([i, p]) -> [i, p]), 50, 6))
+```
+
+```text
+▁▁▁▁▃▄▄▅▄▅▅▆▇▆▆▆▆▇▆▅▆▆▇▇▇██████▇▆▆▆▆▇▇▇▆▅▅▆▅▅▆▇▇▇▆▆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠀⣠⣷⢿⣄⢦⢶⡀⠀⠀⠀⠀⠀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡄⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣠⢶⠟⡆⣠⣶⢶⣦⢀⣠⡾⠙⠛⠋⠀⠀⠙⠀⠀⠓⠳⣦⣀⣶⣼⠛⣴⢦⠀⠀⣀⠀⠀⢠⠞⠋⠻⠶⣆
+⠀⠀⠀⠀⠀⠀⢀⣀⢀⣠⠏⠉⠀⠀⠙⠋⠀⠀⠘⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠀⠁⠀⠀⠘⢳⠾⠋⣧⣶⠞⠀⠀⠀⠀⠈
+⠀⠀⠀⠀⢀⣦⠏⠛⠏⠙⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠀⠀⠀⠀⠀⠀⠀
+⣀⢀⠀⢠⠞⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠿⡾⢦⠟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+```

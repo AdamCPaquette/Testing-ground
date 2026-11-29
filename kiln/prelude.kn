@@ -157,3 +157,7 @@ let pad_right = fn(s, width) {
   let s = str(s)
   "{s}{repeat(" ", max([0, width - len(s)]))}"
 }
+
+# -- turn 22: constants for the math builtins (sin cos tan atan2 exp log) -----
+let pi = 3.141592653589793
+let tau = 2 * pi

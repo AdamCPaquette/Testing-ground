@@ -1,0 +1,214 @@
+# draw: text graphics for the terminal and for notebooks. Written in Kiln.
+#
+#   let draw = import "draw"
+#   draw.spark([1, 5, 2, 8])                 # "▁▄▂█"
+#   draw.bars([["cats", 3], ["dogs", 5]], 20) # a labelled horizontal bar chart
+#   draw.histogram(xs, 10, 30)               # bucket numbers, then bars
+#   draw.plot([sin, cos], 0, tau, 60, 12)    # a function chart with a y axis
+#   draw.bitmap(rows)                        # a grid of booleans, as braille
+#
+# Free drawing goes on a braille canvas: each character cell holds a 2x4 grid
+# of dots, so a 40x10 character canvas has 80x40 pixels.
+#
+#   let c = draw.canvas(40, 10)              # size in characters
+#   draw.line(c, 0, 0, 79, 39)               # pixel coordinates, y grows down
+#   draw.dot(c, 3, 4)
+#   print(draw.render(c))
+#
+# Everything returns a string (lines joined with "\n"), so the output can be
+# printed, embedded in a notebook, or compared in a test.
+
+let _TICKS = "▁▂▃▄▅▆▇█"
+let _EIGHTHS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+
+# A sparkline: one block character per number, scaled between min and max.
+let spark = fn(xs) {
+  if len(xs) == 0 { return "" }
+  let lo = min(xs)
+  let span = max(xs) - lo
+  join(map(xs, fn(x) -> if span == 0 { _TICKS[3] } else { _TICKS[floor((x - lo) / span * 7 + 0.5)] }), "")
+}
+
+# A bar of `cells` character cells (may be fractional), drawn with eighths.
+let _bar = fn(cells) {
+  let eighths = floor(cells * 8 + 0.5)
+  repeat("█", eighths // 8) + _EIGHTHS[eighths % 8]
+}
+
+let _num = fn(x) -> if type(x) == "number" and floor(x) != x { str(round(x, 2)) } else { str(x) }
+
+# Horizontal bars. `data` is a list of [label, value] pairs, or a map. The
+# longest bar is `width` cells; values must not be negative.
+let bars = fn(data, width) {
+  let rows = if type(data) == "map" { entries(data) } else { data }
+  if len(rows) == 0 { return "" }
+  let top = max(map(rows, fn([_l, v]) -> v))
+  if min(map(rows, fn([_l, v]) -> v)) < 0 { error("draw.bars: values must not be negative") }
+  let label_w = max(map(rows, fn([l, _v]) -> len(str(l))))
+  let lines = map(rows, fn([label, v]) {
+    let cells = if top == 0 { 0 } else { v / top * width }
+    "{pad_right(str(label), label_w)} │{_bar(cells)} {_num(v)}"
+  })
+  join(lines, "\n")
+}
+
+# Count numbers into `bins` equal-width buckets over [min, max]; returns a list
+# of [lo, hi, count]. The last bucket includes max.
+let buckets = fn(xs, bins) {
+  if len(xs) == 0 or bins < 1 { return [] }
+  let lo = min(xs)
+  let hi = max(xs)
+  let w = if hi == lo { 1 } else { (hi - lo) / bins }
+  let counts = map(range(bins), fn(_i) -> 0)
+  for x in xs {
+    let i = floor((x - lo) / w)
+    if i >= bins { i = bins - 1 }
+    counts[i] = counts[i] + 1
+  }
+  map(range(bins), fn(i) -> [lo + i * w, lo + (i + 1) * w, counts[i]])
+}
+
+# A histogram: buckets, drawn as bars labelled with each bucket's range.
+let histogram = fn(xs, bins, width) {
+  let bs = buckets(xs, bins)
+  bars(map(bs, fn([lo, hi, n]) -> ["{_num(lo)}..{_num(hi)}", n]), width)
+}
+
+# -- the braille canvas --------------------------------------------------------
+
+# Dot bit for pixel (dx, dy) inside a cell: dx in 0..1, dy in 0..3.
+let _BITS = [[1, 2, 4, 64], [8, 16, 32, 128]]
+
+let canvas = fn(cols, rows) {
+  if cols < 1 or rows < 1 { error("draw.canvas: size must be at least 1x1, got {cols}x{rows}") }
+  %{cols: cols, rows: rows, width: cols * 2, height: rows * 4, cells: map(range(cols * rows), fn(_i) -> 0)}
+}
+
+# Set the pixel at (x, y), rounding to the nearest pixel. Off-canvas pixels are
+# ignored, so shapes can run off the edge.
+let dot = fn(c, x, y) {
+  let px = floor(x + 0.5)
+  let py = floor(y + 0.5)
+  if px >= 0 and py >= 0 and px < c.width and py < c.height {
+    let i = (py // 4) * c.cols + px // 2
+    let bit = _BITS[px % 2][py % 4]
+    if (c.cells[i] // bit) % 2 == 0 { c.cells[i] = c.cells[i] + bit }
+  }
+  c
+}
+
+let is_set = fn(c, x, y) {
+  if x < 0 or y < 0 or x >= c.width or y >= c.height { return false }
+  (c.cells[(y // 4) * c.cols + x // 2] // _BITS[x % 2][y % 4]) % 2 == 1
+}
+
+# A straight line between two pixels (Bresenham's algorithm, integer steps).
+let line = fn(c, x0, y0, x1, y1) {
+  let x = floor(x0 + 0.5)
+  let y = floor(y0 + 0.5)
+  let xe = floor(x1 + 0.5)
+  let ye = floor(y1 + 0.5)
+  let dx = abs(xe - x)
+  let dy = -abs(ye - y)
+  let sx = if x < xe { 1 } else { -1 }
+  let sy = if y < ye { 1 } else { -1 }
+  let err = dx + dy
+  while true {
+    dot(c, x, y)
+    if x == xe and y == ye { break }
+    let e2 = 2 * err
+    if e2 >= dy { err = err + dy; x = x + sx }
+    if e2 <= dx { err = err + dx; y = y + sy }
+  }
+  c
+}
+
+# Connect a list of [x, y] points with lines.
+let path = fn(c, points) {
+  for [i, [x, y]] in enumerate(points) {
+    if i == 0 { dot(c, x, y) } else {
+      let [px, py] = points[i - 1]
+      line(c, px, py, x, y)
+    }
+  }
+  c
+}
+
+# A circle outline around (cx, cy), by stepping round it.
+let circle = fn(c, cx, cy, r) {
+  let steps = max([8, floor(tau * r)])
+  path(c, map(range(steps + 1), fn(i) -> [cx + r * cos(tau * i / steps), cy + r * sin(tau * i / steps)]))
+}
+
+# The canvas as text: one line per character row.
+let render = fn(c) {
+  let lines = map(range(c.rows), fn(r) ->
+    join(map(range(c.cols), fn(k) -> chr(10240 + c.cells[r * c.cols + k])), ""))
+  join(lines, "\n")
+}
+
+# A grid (a list of rows) drawn as braille, 2x4 pixels per character. A cell is
+# lit unless it is false, nil, 0 or " ", so rows of 0/1 or of text both work.
+let _lit = fn(v) -> not (v == false or v == nil or v == 0 or v == " ")
+
+let bitmap = fn(grid) {
+  let h = len(grid)
+  let w = if h == 0 { 0 } else { max(map(grid, len)) }
+  let grid = map(grid, fn(row) -> if type(row) == "string" { chars(row) } else { row })
+  let c = canvas(max([1, (w + 1) // 2]), max([1, (h + 3) // 4]))
+  for [y, row] in enumerate(grid) {
+    for [x, on] in enumerate(row) {
+      if _lit(on) { dot(c, x, y) }
+    }
+  }
+  render(c)
+}
+
+# -- charts ----------------------------------------------------------------------
+
+# Plot functions of x over [x0, x1] on a cols x rows character chart, with the
+# y range chosen to fit and labelled on the left. `fs` is a list of functions.
+let plot = fn(fs, x0, x1, cols, rows) {
+  if x1 <= x0 { error("draw.plot: need x0 < x1, got {x0} and {x1}") }
+  let c = canvas(cols, rows)
+  let n = c.width
+  let xs = map(range(n), fn(i) -> x0 + (x1 - x0) * i / (n - 1))
+  let series = map(fs, fn(f) -> map(xs, f))
+  let all_ys = flat_map(series, fn(ys) -> ys)
+  let lo = min(all_ys)
+  let hi = max(all_ys)
+  let span = if hi == lo { 1 } else { hi - lo }
+  let to_py = fn(y) -> (hi - y) / span * (c.height - 1)
+  for ys in series {
+    path(c, map(enumerate(ys), fn([i, y]) -> [i, to_py(y)]))
+  }
+  let top = _num(hi)
+  let bottom = _num(lo)
+  let label_w = max([len(top), len(bottom)])
+  let body = lines(render(c))
+  let out = map(enumerate(body), fn([r, text]) {
+    let label = if r == 0 { top } else if r == rows - 1 { bottom } else { "" }
+    "{pad_left(label, label_w)} ┤{text}"
+  })
+  let left = _num(x0)
+  let right = _num(x1)
+  let axis = "{repeat(" ", label_w)} └{repeat("─", cols)}"
+  let under = "{repeat(" ", label_w + 2)}{left}{repeat(" ", max([1, cols - len(left) - len(right)]))}{right}"
+  join([...out, axis, under], "\n")
+}
+
+# A scatter plot of [x, y] points, with the ranges chosen to fit.
+let scatter = fn(points, cols, rows) {
+  let c = canvas(cols, rows)
+  if len(points) == 0 { return render(c) }
+  let xs = map(points, fn([x, _y]) -> x)
+  let ys = map(points, fn([_x, y]) -> y)
+  let xlo = min(xs)
+  let ylo = min(ys)
+  let xspan = if max(xs) == xlo { 1 } else { max(xs) - xlo }
+  let yspan = if max(ys) == ylo { 1 } else { max(ys) - ylo }
+  for [x, y] in points {
+    dot(c, (x - xlo) / xspan * (c.width - 1), (1 - (y - ylo) / yspan) * (c.height - 1))
+  }
+  render(c)
+}

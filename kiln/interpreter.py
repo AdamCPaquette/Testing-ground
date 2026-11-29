@@ -521,6 +521,23 @@ class Interpreter:
             r = round(x, int(digits))            # banker's rounding, like Python
             return int(r) if digits == 0 else r
 
+        def exp(x):
+            try:
+                return math.exp(need("number", "exp", x))
+            except OverflowError:
+                raise KilnRuntimeError(f"exp({_brief_show(x)}) overflows a float") from None
+
+        def log(x, base=None):
+            """Natural log, or log to `base`."""
+            need("number", "log", x)
+            if x <= 0:
+                raise KilnRuntimeError(f"log() of non-positive number {_brief_show(x)}")
+            if base is None:
+                return math.log(x)
+            if need("number", "log", base) <= 0 or base == 1:
+                raise KilnRuntimeError(f"log() base must be positive and not 1, got {_brief_show(base)}")
+            return math.log(x, base)
+
         def sqrt(x):
             if need("number", "sqrt", x) < 0:
                 raise KilnRuntimeError(f"sqrt() of negative number {_brief_show(x)}")
@@ -618,6 +635,11 @@ class Interpreter:
             "floor": lambda x: math.floor(need("number", "floor", x)),
             "ceil": lambda x: math.ceil(need("number", "ceil", x)),
             "round": round_, "sqrt": sqrt,
+            "sin": lambda x: math.sin(need("number", "sin", x)),
+            "cos": lambda x: math.cos(need("number", "cos", x)),
+            "tan": lambda x: math.tan(need("number", "tan", x)),
+            "atan2": lambda y, x: math.atan2(need("number", "atan2", y), need("number", "atan2", x)),
+            "exp": exp, "log": log,
             # ordering
             "sort": sort, "sort_by": sort_by,
             "keys": lambda m: list(need_map("keys", m).keys()),

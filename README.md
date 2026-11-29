@@ -114,6 +114,8 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   - `slice(xs, start, end?)` for lists and strings, negative indexes from the end.
   - errors and tests: `error try assert assert_eq test` (see below).
   - numbers: `abs floor ceil round sqrt`. `round(x, digits)` is optional-digits.
+    Math: `sin cos tan atan2 exp log`, where `log(x, base?)` is natural by default.
+    Domain errors (`log(0)`, `exp(1000)`) are Kiln errors. The prelude defines `pi` and `tau`.
   - ordering: `sort sort_by`. These are stable and return a new list. Keys are
     numbers, strings, or lists of those, so `sort_by(ps, fn(p) -> [-p.age, p.name])`
     sorts by age descending, then name.
@@ -199,7 +201,9 @@ output path. `--safe` runs the cells in a sandbox (see below) that may only
 
 **[`docs/tour.md`](docs/tour.md) is a tour of the language** rendered this
 way from `docs/tour.kn`, and a test keeps it in sync with what the code
-actually prints.
+actually prints. **[`docs/gallery.md`](docs/gallery.md)** is its sibling. It
+shows the `draw` module with sparklines, a dice histogram, function plots, a
+Mandelbrot set, Game of Life gliders and a random walk.
 
 ## Kiln running Kiln
 
@@ -309,6 +313,16 @@ Standard modules (written in Kiln):
   (inclusive), `float`, `bool`, `choice`, `shuffle` (returns a copy), `next` and
   `split`. The same seed gives the same numbers everywhere.
 - `prop`: property-based testing with shrinking (see below).
+- `draw`: text graphics that return strings.
+  - `spark(xs)` draws a sparkline.
+  - `bars(data, width)` draws labelled bars with eighth-block ends; `data` is
+    `[label, value]` pairs or a map.
+  - `buckets(xs, n)` and `histogram(xs, n, width)` count values into bins.
+  - `plot(fs, x0, x1, cols, rows)` charts functions, with a y axis.
+  - `scatter(points, cols, rows)` plots `[x, y]` points.
+  - `bitmap(grid)` draws a grid of 0/1, booleans or text.
+  - The braille canvas holds 2x4 pixels per character: `canvas(cols, rows)`,
+    `dot`, `line`, `path`, `circle`, `is_set` and `render`.
 
 See `examples/modules/` for a two-file program.
 
@@ -459,7 +473,7 @@ unchanged.
 | `kiln/interpreter.py` | environments, values, builtins, calls, modules |
 | `kiln/compiler.py` | AST → Python closures (how programs actually run) |
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
-| `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json`, `random`, `prop` |
+| `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json`, `random`, `prop`, `draw` |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
 | `kiln/testing.py` | the `kiln test` runner |
 | `kiln/profiler.py` | the `--profile` per-function profiler |
@@ -468,5 +482,6 @@ unchanged.
 | `kiln/repl.kn` | the REPL, written in Kiln on `context()`/`eval()` |
 | `kiln/notebook.kn` | `kiln notebook`, written in Kiln on `context()`/`eval()`/`capture()` |
 | `docs/tour.kn` → `docs/tour.md` | the language tour, as a notebook |
+| `docs/gallery.kn` → `docs/gallery.md` | text graphics with `draw`, as a notebook |
 | `kiln/__main__.py` | CLI and REPL |
 | `bench/run.py` | micro-benchmarks |
