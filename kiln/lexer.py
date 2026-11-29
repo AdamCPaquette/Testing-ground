@@ -15,7 +15,7 @@ class Token:
 
 KEYWORDS = {"let", "fn", "if", "else", "while", "return", "true", "false", "nil", "and", "or", "not",
             "for", "in", "break", "continue", "match", "import"}
-TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>", "%{"}
+TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>", "%{", "//", "**"}
 ONE_CHAR = set("+-*/%<>=(){}[],;:.|")
 
 
@@ -55,17 +55,8 @@ class _Scanner:
                 while self.i < end and src[self.i] != "\n":
                     self.i += 1
             elif c.isdigit():
-                j = i
-                while j < end and (src[j].isdigit() or src[j] == "_"):
-                    j += 1
-                if j < end - 1 and src[j] == "." and src[j + 1].isdigit():
-                    j += 1
-                    while j < end and src[j].isdigit():
-                        j += 1
-                    tokens.append(Token("NUM", float(src[i:j].replace("_", "")), self.at(i)))
-                else:
-                    tokens.append(Token("NUM", int(src[i:j].replace("_", "")), self.at(i)))
-                self.i = j
+                value, self.i = self.number(i, end)
+                tokens.append(Token("NUM", value, self.at(i)))
             elif c.isalpha() or c == "_":
                 j = i
                 while j < end and (src[j].isalnum() or src[j] == "_"):
@@ -88,6 +79,50 @@ class _Scanner:
                 raise KilnSyntaxError.at(self.at(i), f"unexpected character {c!r}")
         tokens.append(Token("EOF", None, self.at(self.i)))
         return tokens
+
+    def number(self, i, end):
+        """Number literal at i -> (value, index after it).
+
+        Integers: 42, 1_000, 0xff, 0b1010, 0o17. Floats: 2.5, 1e9, 6.02e-23,
+        1_000.5E+3 (an exponent makes a float, as in Python). Underscores
+        separate digits. A letter or digit glued to the end is an error, so
+        `0x` and `12abc` don't lex as two tokens.
+        """
+        src = self.src
+        prefix = src[i:i + 2].lower()
+        if prefix in ("0x", "0b", "0o"):
+            base = {"0x": 16, "0b": 2, "0o": 8}[prefix]
+            digits = "0123456789abcdef"[:base]
+            j = i + 2
+            while j < end and (src[j].lower() in digits or src[j] == "_"):
+                j += 1
+            text = src[i + 2:j].replace("_", "")
+            if not text:
+                raise KilnSyntaxError.at(self.at(i), f"'{src[i:i + 2]}' needs digits after it")
+            return self._no_suffix(int(text, base), i, j, end)
+        j = i
+        while j < end and (src[j].isdigit() or src[j] == "_"):
+            j += 1
+        is_float = False
+        if j < end - 1 and src[j] == "." and src[j + 1].isdigit():
+            is_float, j = True, j + 1
+            while j < end and (src[j].isdigit() or src[j] == "_"):
+                j += 1
+        if j < end and src[j] in "eE":
+            k = j + 1
+            if k < end and src[k] in "+-":
+                k += 1
+            if k < end and src[k].isdigit():
+                is_float, j = True, k
+                while j < end and (src[j].isdigit() or src[j] == "_"):
+                    j += 1
+        text = src[i:j].replace("_", "")
+        return self._no_suffix(float(text) if is_float else int(text), i, j, end)
+
+    def _no_suffix(self, value, i, j, end):
+        if j < end and (self.src[j].isalnum() or self.src[j] == "_"):
+            raise KilnSyntaxError.at(self.at(i), f"bad number literal '{self.src[i:j + 1]}...'")
+        return value, j
 
     def string(self, end):
         """A string literal. Without `{...}` holes it is a STR token; with

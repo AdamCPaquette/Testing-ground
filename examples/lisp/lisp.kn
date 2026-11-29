@@ -1,0 +1,324 @@
+# A small Scheme, written in Kiln.
+#
+#   let lisp = import "lisp"            # from a file next to this one
+#   lisp.run("(define (sq x) (* x x)) (sq 12)")   # -> %{value: "144", output: []}
+#
+# Data: numbers and strings are Kiln's own, lists are Kiln lists, #t/#f are
+# Kiln bools, and a symbol is a map %{sym: "name"}. Strict map patterns
+# (turn 7) are what make `%{sym: "if"}` a reliable test for a symbol.
+#
+# Special forms: quote ' if define set! lambda let begin cond and or.
+# `(lambda (a . rest) ...)` takes varargs. Calls in tail position don't grow
+# the Kiln stack: eval loops instead of recursing, so a tail-recursive Lisp
+# loop can run far past Kiln's 2,000-call limit.
+
+let sym = fn(name) -> %{sym: name}
+
+# -- reader --------------------------------------------------------------------
+
+let _SPACE = " \n\t\r"
+let _DELIMS = " \n\t\r()';\""
+let _UNESCAPE = %{n: "\n", t: "\t", r: "\r", ["0"]: "\0"}
+
+let tokenize = fn(src) {
+  let toks = []
+  let i = 0
+  let n = len(src)
+  while i < n {
+    let c = src[i]
+    if contains(_SPACE, c) {
+      i = i + 1
+    } else if c == ";" {
+      while i < n and src[i] != "\n" { i = i + 1 }
+    } else if contains("()'", c) {
+      push(toks, c)
+      i = i + 1
+    } else if c == "\"" {
+      let j = i + 1
+      let buf = []
+      while j < n and src[j] != "\"" {
+        if src[j] == "\\" and j + 1 < n {
+          # Every escape Kiln's printer emits (prop testing found \t missing).
+          push(buf, _UNESCAPE[src[j + 1]] or src[j + 1])
+          j = j + 2
+        } else {
+          push(buf, src[j])
+          j = j + 1
+        }
+      }
+      if j >= n { error("lisp: unterminated string") }
+      push(toks, %{text: join(buf, "")})
+      i = j + 1
+    } else {
+      let j = i
+      while j < n and not contains(_DELIMS, src[j]) { j = j + 1 }
+      push(toks, slice(src, i, j))
+      i = j
+    }
+  }
+  toks
+}
+
+let _atom = fn(tok) -> match tok {
+  "#t" -> true
+  "#f" -> false
+  _ -> num(tok) or sym(tok)
+}
+
+let read_all = fn(src) {
+  let toks = tokenize(src)
+  let st = %{i: 0}
+  let read = fn() {
+    if st.i >= len(toks) { error("lisp: unexpected end of input") }
+    let t = toks[st.i]
+    st.i = st.i + 1
+    match t {
+      "(" -> {
+        let out = []
+        while true {
+          if st.i >= len(toks) { error("lisp: missing ')'") }
+          if toks[st.i] == ")" {
+            st.i = st.i + 1
+            break out
+          }
+          push(out, read())
+        }
+      }
+      ")" -> error("lisp: unexpected ')'")
+      "'" -> [sym("quote"), read()]
+      %{text} -> text
+      _ -> _atom(t)
+    }
+  }
+  let forms = []
+  while st.i < len(toks) { push(forms, read()) }
+  forms
+}
+
+# -- printer -------------------------------------------------------------------
+
+let to_str = fn(v) -> match v {
+  true -> "#t"
+  false -> "#f"
+  nil -> "#<void>"
+  %{sym: s} -> s
+  %{lambda: _} -> "#<lambda>"
+  %{prim: name} -> "#<primitive {name}>"
+  _ -> match type(v) {
+    "list" -> "(" + join(v |> map(to_str), " ") + ")"
+    "string" -> str([v]) |> slice(1, -1)     # Kiln's quoting: "a\"b"
+    _ -> str(v)
+  }
+}
+
+# -- environments --------------------------------------------------------------
+
+let _frame = fn(outer) -> %{vars: %{}, outer}
+
+let _where = fn(env, name) {
+  let e = env
+  while e != nil {
+    if has(e.vars, name) { return e }
+    e = e.outer
+  }
+  error("lisp: unbound symbol '{name}'")
+}
+
+# Bind a lambda's parameters: (a b) exactly, or (a . rest) for varargs.
+let _bind = fn(proc, args) {
+  let env = _frame(proc.env)
+  let %{params, rest} = proc
+  if len(args) < len(params) or (rest == nil and len(args) != len(params)) {
+    let want = if rest == nil { "{len(params)}" } else { "at least {len(params)}" }
+    error("lisp: procedure expects {want} args, got {len(args)}")
+  }
+  let i = 0
+  while i < len(params) {
+    env.vars[params[i]] = args[i]
+    i = i + 1
+  }
+  if rest != nil { env.vars[rest] = slice(args, len(params)) }
+  env
+}
+
+let _lambda = fn(spec, body, env) {
+  let names = []
+  let rest = nil
+  let specs = match spec {
+    %{sym: r} -> { rest = r; [] }          # (lambda args ...): all varargs
+    _ -> spec
+  }
+  let i = 0
+  while i < len(specs) {
+    match specs[i] {
+      %{sym: "."} -> {
+        rest = specs[i + 1].sym
+        break
+      }
+      %{sym: name} -> push(names, name)
+      other -> error("lisp: bad parameter {to_str(other)}")
+    }
+    i = i + 1
+  }
+  %{lambda: true, params: names, rest, body: [sym("begin"), ...body], env}
+}
+
+# -- eval ------------------------------------------------------------------------
+
+let truthy = fn(v) -> v != false
+
+let _SPECIAL = %{quote: 1, if: 1, define: 1, ["set!"]: 1, lambda: 1, begin: 1, let: 1, cond: 1, and: 1, or: 1}
+
+let eval = fn(x, env) {
+  # Tail positions reassign x/env and loop instead of recursing.
+  # Two levels of match: `kiln --profile` showed that with one big match,
+  # every procedure call first failed ~15 special-form arms.
+  while true {
+    match x {
+      %{sym: name} -> return _where(env, name).vars[name]
+      [%{sym: op}, ..._] if has(_SPECIAL, op) -> match x {
+        [%{sym: "quote"}, v] -> return v
+        [%{sym: "if"}, test, yes, no] -> { x = if truthy(eval(test, env)) { yes } else { no } }
+        [%{sym: "if"}, test, yes] -> {
+          if not truthy(eval(test, env)) { return nil }
+          x = yes
+        }
+        [%{sym: "define"}, [%{sym: name}, ...params], ...body] -> {
+          let f = _lambda(params, body, env)
+          env.vars[name] = f
+          return nil
+        }
+        [%{sym: "define"}, %{sym: name}, value] -> {
+          env.vars[name] = eval(value, env)
+          return nil
+        }
+        [%{sym: "set!"}, %{sym: name}, value] -> {
+          _where(env, name).vars[name] = eval(value, env)
+          return nil
+        }
+        [%{sym: "lambda"}, params, ...body] -> return _lambda(params, body, env)
+        [%{sym: "begin"}] -> return nil
+        [%{sym: "begin"}, ...body] -> {
+          for form in slice(body, 0, -1) { eval(form, env) }
+          x = body[-1]
+        }
+        [%{sym: "let"}, bindings, ...body] -> {
+          let inner = _frame(env)
+          for [%{sym: name}, value] in bindings { inner.vars[name] = eval(value, env) }
+          x = [sym("begin"), ...body]
+          env = inner
+        }
+        [%{sym: "cond"}, ...clauses] -> {
+          let chosen = find(clauses, fn([test, ..._]) -> test == sym("else") or truthy(eval(test, env)))
+          if chosen == nil { return nil }
+          x = [sym("begin"), ...slice(chosen, 1)]
+        }
+        [%{sym: "and"}, ...parts] -> {
+          if len(parts) == 0 { return true }
+          for p in slice(parts, 0, -1) { if not truthy(eval(p, env)) { return false } }
+          x = parts[-1]
+        }
+        [%{sym: "or"}, ...parts] -> {
+          if len(parts) == 0 { return false }
+          for p in slice(parts, 0, -1) {
+            let v = eval(p, env)
+            if truthy(v) { return v }
+          }
+          x = parts[-1]
+        }
+        _ -> error("lisp: bad {op} form: {to_str(x)}")
+        }
+      [head, ...arg_forms] -> {
+        let f = eval(head, env)
+        let args = arg_forms |> map(fn(a) -> eval(a, env))
+        match f {
+          %{lambda: _} -> {
+            env = _bind(f, args)
+            x = f.body                     # tail call: loop, don't recurse
+          }
+          %{prim: _, call} -> return call(args)
+          _ -> error("lisp: {to_str(f)} is not a procedure")
+        }
+      }
+      [] -> return []
+      _ -> return x                        # numbers, strings, bools evaluate to themselves
+    }
+  }
+}
+
+# Call a Lisp procedure from Kiln (used by map/apply/filter primitives).
+let apply = fn(f, args) -> match f {
+  %{lambda: _} -> eval(f.body, _bind(f, args))
+  %{prim: _, call} -> call(args)
+  _ -> error("lisp: {to_str(f)} is not a procedure")
+}
+
+# -- primitives --------------------------------------------------------------------
+
+let _nums = fn(name, args) {
+  for a in args { if type(a) != "number" { error("lisp: {name} expects numbers, got {to_str(a)}") } }
+  args
+}
+
+let _chain = fn(name, ok) -> fn(args) {
+  let xs = _nums(name, args)
+  all(range(len(xs) - 1), fn(i) -> ok(xs[i], xs[i + 1]))
+}
+
+let _list_arg = fn(name, v) -> if type(v) == "list" { v } else { error("lisp: {name} expects a list, got {to_str(v)}") }
+
+let make_env = fn() {
+  let out = []
+  let prims = %{
+    ["+"]: fn(args) -> _nums("+", args) |> sum,
+    ["*"]: fn(args) -> _nums("*", args) |> reduce(fn(a, b) -> a * b, 1),
+    ["-"]: fn(args) -> match _nums("-", args) {
+      [x] -> -x
+      [x, ...more] -> reduce(more, fn(a, b) -> a - b, x)
+    },
+    ["/"]: fn(args) -> match _nums("/", args) {
+      [x, ...more] -> reduce(more, fn(a, b) -> if b == 0 { error("lisp: division by zero") } else { a / b }, x)
+    },
+    ["="]: _chain("=", fn(a, b) -> a == b),
+    ["<"]: _chain("<", fn(a, b) -> a < b),
+    [">"]: _chain(">", fn(a, b) -> a > b),
+    ["<="]: _chain("<=", fn(a, b) -> a <= b),
+    [">="]: _chain(">=", fn(a, b) -> a >= b),
+    car: fn([xs]) -> match _list_arg("car", xs) { [] -> error("lisp: car of ()"), [h, ..._] -> h },
+    cdr: fn([xs]) -> match _list_arg("cdr", xs) { [] -> error("lisp: cdr of ()"), [_, ...t] -> t },
+    cons: fn([h, t]) -> [h, ..._list_arg("cons", t)],
+    list: fn(args) -> args,
+    length: fn([xs]) -> len(_list_arg("length", xs)),
+    ["null?"]: fn([xs]) -> xs == [],
+    ["pair?"]: fn([xs]) -> type(xs) == "list" and len(xs) > 0,
+    ["number?"]: fn([x]) -> type(x) == "number",
+    ["symbol?"]: fn([x]) -> match x { %{sym: _} -> true, _ -> false },
+    ["procedure?"]: fn([x]) -> match x { %{lambda: _} | %{prim: _} -> true, _ -> false },
+    ["eq?"]: fn([a, b]) -> a == b,
+    ["equal?"]: fn([a, b]) -> a == b,
+    not: fn([x]) -> x == false,
+    modulo: fn([a, b]) -> a % b,
+    quotient: fn([a, b]) -> a // b,
+    expt: fn([a, b]) -> a ** b,
+    append: fn(lists) -> lists |> flat_map(fn(l) -> _list_arg("append", l)),
+    apply: fn([f, args]) -> apply(f, args),
+    map: fn([f, xs]) -> xs |> map(fn(x) -> apply(f, [x])),
+    filter: fn([f, xs]) -> xs |> filter(fn(x) -> truthy(apply(f, [x]))),
+    display: fn(args) {
+      push(out, args |> map(fn(a) -> if type(a) == "string" { a } else { to_str(a) }) |> join(" "))
+      nil
+    },
+    error: fn(args) -> error("lisp: " + join(args |> map(to_str), " ")),
+  }
+  let env = _frame(nil)
+  for [name, call] in entries(prims) { env.vars[name] = %{prim: name, call} }
+  %{...env, out}
+}
+
+# Run a program; returns the last value (printed) and anything `display`ed.
+let run = fn(src) {
+  let env = make_env()
+  let value = nil
+  for form in read_all(src) { value = eval(form, env) }
+  %{value: to_str(value), output: env.out}
+}

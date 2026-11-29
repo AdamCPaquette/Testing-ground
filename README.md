@@ -50,6 +50,11 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 ```
 
 - Values: numbers (int/float), strings, `true`/`false`, `nil`, lists, maps, functions.
+- Number literals: `42`, `1_000`, `0xff`, `0b1010`, `0o17`, `2.5`, `1e9`, `6.02e-23`
+  (an exponent makes a float). Operators `+ - * / // % **`: `/` gives an int
+  when it divides exactly, `//` floors, and `**` is right-associative and binds
+  tighter than unary minus (`-2 ** 2 == -4`, `2 ** 3 ** 2 == 512`). Absurd
+  powers like `10 ** 10 ** 10` are an error rather than a hang.
 - Everything is an expression; blocks `{ ... }` evaluate to their last expression.
 - Lexical scope with closures; `let` declares, `=` reassigns an existing name.
 - Only `nil` and `false` are falsy.
@@ -110,6 +115,24 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   pad_left pad_right`. All take
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
+
+## A Lisp, written in Kiln
+
+`examples/lisp/lisp.kn` is a small Scheme (about 300 lines of Kiln): a reader,
+a printer, environments, `quote if define set! lambda let begin cond and or`,
+varargs, about 30 primitives, and **proper tail calls**. `eval` loops instead of
+recursing in tail position, so a Lisp loop can run past Kiln's own 2,000-call
+limit. Symbols are `%{sym: "name"}`, which makes the evaluator one big
+`match`:
+
+```kiln
+[%{sym: "if"}, test, yes, no] -> { x = if truthy(eval(test, env)) { yes } else { no } }
+```
+
+`python -m kiln examples/lisp/main.kn` runs a demo (closures, quicksort, code
+as data). `tests/kiln/lisp_test.kn` tests it with unit tests and with
+properties (via `prop`) that check Lisp arithmetic and sorting against
+Kiln's, and that printing and reading strings round-trips.
 
 ## Modules
 

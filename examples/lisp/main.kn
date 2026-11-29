@@ -1,0 +1,34 @@
+# A Lisp interpreter written in Kiln, running a Lisp program.
+#   python -m kiln examples/lisp/main.kn
+let lisp = import "lisp"
+
+let program = "
+; closures and higher-order functions
+(define (compose f g) (lambda (x) (f (g x))))
+(define inc (lambda (x) (+ x 1)))
+(define double (lambda (x) (* x 2)))
+(display \"compose:\" ((compose inc double) 20))
+
+; quicksort, the classic
+(define (qsort xs)
+  (if (null? xs) '()
+      (let ((p (car xs)) (rest (cdr xs)))
+        (append (qsort (filter (lambda (x) (< x p)) rest))
+                (list p)
+                (qsort (filter (lambda (x) (>= x p)) rest))))))
+(display \"qsort:\" (qsort '(3 1 4 1 5 9 2 6 5 3 5)))
+
+; a tail-recursive loop deeper than Kiln's own 2,000-call limit
+(define (sum-to n acc) (if (= n 0) acc (sum-to (- n 1) (+ acc n))))
+(display \"sum-to 2500:\" (sum-to 2500 0))
+
+; code is data
+(define expr '(* (+ 1 2) (- 10 4)))
+(display \"expr:\" expr)
+(display \"car of it:\" (car expr))
+(expt 2 64)
+"
+
+let %{value, output} = lisp.run(program)
+for line in output { print(line) }
+print("=> {value}")

@@ -11,8 +11,9 @@ Grammar sketch (lowest to highest precedence):
     equality   := compare (('=='|'!=') compare)*
     compare    := term (('<'|'<='|'>'|'>=') term)*
     term       := factor (('+'|'-') factor)*
-    factor     := unary (('*'|'/'|'%') unary)*
-    unary      := ('-'|'not') unary | postfix
+    factor     := unary (('*'|'/'|'//'|'%') unary)*
+    unary      := ('-'|'not') unary | power
+    power      := postfix ('**' unary)?      # right-assoc; -2 ** 2 == -4, 2 ** -1 == 0.5
     postfix    := primary ( '(' args ')' | '[' expr ']' )*
     primary    := NUM | STR | template | true | false | nil | IDENT | '(' expr ')' | list
                 | block | if | while | for | match | fn
@@ -140,7 +141,7 @@ class Parser:
             node = A.Logical("and", node, self.binary_level(0))
         return node
 
-    LEVELS = [("==", "!="), ("<", "<=", ">", ">="), ("+", "-"), ("*", "/", "%")]
+    LEVELS = [("==", "!="), ("<", "<=", ">", ">="), ("+", "-"), ("*", "/", "//", "%")]
 
     def binary_level(self, n):
         if n == len(self.LEVELS):
@@ -169,7 +170,14 @@ class Parser:
             return A.Unary("-", self.unary(), line)
         if self.match("KW", "not"):
             return A.Unary("not", self.unary())
-        return self.postfix()
+        return self.power()
+
+    def power(self):
+        base = self.postfix()
+        if self.check("OP", "**") and self.peek().line == self.toks[self.pos - 1].line:
+            line = self.expect("OP", "**").line
+            return A.Binary("**", base, self.unary(), line)    # unary -> right-assoc
+        return base
 
     def postfix(self):
         node = self.primary()

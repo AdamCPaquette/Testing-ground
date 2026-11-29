@@ -16,6 +16,15 @@ W = {
  "json round-trip": 'let json = import "json"; let v = map(range(150), fn(i) -> %{id: i, name: "n{i}", tags: ["a", "b"], ok: i % 2 == 0}); json.parse(json.stringify(v)) == v',
  "match-heavy": 'let f = fn(v) -> match v { [] -> 0, [x] -> x, [a, b, ...r] -> a + b + len(r), %{k} -> k, _ -> -1 }; let s = 0; for i in range(30000) { s = s + f([i, 1, 2]) + f(%{k: 1}) }; s',
 }
+# An interpreter running on the interpreter (turn 13): a tail-recursive loop and
+# a recursive fib, both in the Lisp from examples/lisp. Skipped in checkouts
+# that predate it.
+_ROOT = sys.path[0]
+_LISP = os.path.join(os.path.abspath(_ROOT), "examples", "lisp", "lisp.kn")
+if os.path.exists(_LISP):
+    W["lisp in kiln"] = (f'let lisp = import "{_LISP}"; lisp.run("(define (loop i acc) (if (= i 0) acc '
+                         '(loop (- i 1) (+ acc i)))) (define (fib n) (if (< n 2) n (+ (fib (- n 1)) '
+                         '(fib (- n 2))))) (loop 1000 0) (fib 12)")')
 for name, src in W.items():
     best = 1e9
     for _ in range(3):

@@ -1,0 +1,114 @@
+# The Lisp in examples/lisp, tested in Kiln (unit tests and properties).
+let lisp = import "../../examples/lisp/lisp"
+let %{ints, lists, tuple, strings_of, property, forall_with} = import "prop"
+
+let value = fn(src) -> lisp.run(src).value
+
+test("arithmetic and comparison", fn() {
+  assert_eq(value("(+ 1 2 3)"), "6")
+  assert_eq(value("(- 10)"), "-10")
+  assert_eq(value("(- 10 1 2)"), "7")
+  assert_eq(value("(/ 7 2)"), "3.5")
+  assert_eq(value("(< 1 2 3)"), "#t")
+  assert_eq(value("(< 1 3 2)"), "#f")
+  assert_eq(value("(expt 2 10)"), "1024")
+})
+
+test("define, lambda, closures", fn() {
+  assert_eq(value("(define (sq x) (* x x)) (sq 12)"), "144")
+  let counter = "(define (make-counter)
+                   (let ((n 0)) (lambda () (set! n (+ n 1)) n)))
+                 (define c (make-counter))
+                 (c) (c) (c)"
+  assert_eq(value(counter), "3")
+  assert_eq(value("((lambda args args) 1 2)"), "(1 2)")
+  assert_eq(value("(define (f a . rest) (list a rest)) (f 1 2 3)"), "(1 (2 3))")
+})
+
+test("lists and quoting", fn() {
+  assert_eq(value("(car '(1 2 3))"), "1")
+  assert_eq(value("(cdr '(1 2 3))"), "(2 3)")
+  assert_eq(value("(cons 0 '(1))"), "(0 1)")
+  assert_eq(value("(append '(1) '() '(2 3))"), "(1 2 3)")
+  assert_eq(value("'(a (b \"c\") #t)"), "(a (b \"c\") #t)")
+  assert_eq(value("(map (lambda (x) (* x x)) '(1 2 3))"), "(1 4 9)")
+  assert_eq(value("(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)")
+  assert_eq(value("(apply + '(1 2 3))"), "6")
+})
+
+test("control flow: if, cond, and, or, begin", fn() {
+  assert_eq(value("(if #f 1)"), "#<void>")
+  assert_eq(value("(cond ((= 1 2) 'a) ((= 1 1) 'b) (else 'c))"), "b")
+  assert_eq(value("(cond (#f 1))"), "#<void>")
+  assert_eq(value("(and 1 2 #f 3)"), "#f")
+  assert_eq(value("(or #f #f 7)"), "7")
+  assert_eq(value("(and)"), "#t")
+  assert_eq(value("(begin 1 2 3)"), "3")
+  assert_eq(value("(if '() 'yes 'no)"), "yes")      # only #f is false, as in Scheme
+})
+
+test("tail calls run past Kiln's call-depth limit", fn() {
+  # 2100 iterations would overflow Kiln's 2000-call limit without TCO.
+  let src = "(define (loop i acc) (if (= i 0) acc (loop (- i 1) (+ acc i)))) (loop 2100 0)"
+  assert_eq(value(src), "2206050")
+  # Mutual tail recursion through cond goes through the same loop.
+  let evens = "(define (ev? n) (cond ((= n 0) #t) (else (od? (- n 1)))))
+               (define (od? n) (if (= n 0) #f (ev? (- n 1))))
+               (ev? 2101)"
+  assert_eq(value(evens), "#f")
+})
+
+test("non-tail recursion is still bounded by Kiln's stack", fn() {
+  let r = try(lisp.run, "(define (count n) (if (= n 0) 0 (+ 1 (count (- n 1))))) (count 5000)")
+  assert(contains_text(r.err, "stack overflow"), r.err)
+})
+
+test("display collects output", fn() {
+  let r = lisp.run("(display \"total:\" (+ 1 2)) (display '(a b))")
+  assert_eq(r.output, ["total: 3", "(a b)"])
+})
+
+test("errors are Kiln errors with lisp: messages", fn() {
+  let err = fn(src) -> try(lisp.run, src).err
+  assert_eq(err("(car '())"), "lisp: car of ()")
+  assert_eq(err("(undefined-thing 1)"), "lisp: unbound symbol 'undefined-thing'")
+  assert_eq(err("(+ 1"), "lisp: missing ')'")
+  assert_eq(err(")"), "lisp: unexpected ')'")
+  assert_eq(err("(+ 1 'a)"), "lisp: + expects numbers, got a")
+  assert_eq(err("(1 2)"), "lisp: 1 is not a procedure")
+  assert_eq(err("((lambda (x) x))"), "lisp: procedure expects 1 args, got 0")
+  assert_eq(err("(error \"bad\" 42)"), "lisp: \"bad\" 42")
+  assert_eq(err("(if)"), "lisp: bad if form: (if)")
+})
+
+# -- properties (prop module, turn 10) -------------------------------------------
+
+let small = ints(-50, 50)
+let nums_src = fn(xs) -> join(xs, " ")
+
+property("(+ ...) and (* ...) agree with Kiln", lists(small), fn(xs) {
+  assert_eq(value("(+ {nums_src(xs)})"), str(sum(xs)))
+  assert_eq(value("(* {nums_src(xs)})"), str(reduce(xs, fn(a, b) -> a * b, 1)))
+})
+
+property("(- x ...) agrees with Kiln", tuple([small, lists(small)]), fn([x, xs]) ->
+  value("(- {x} {nums_src(xs)})") == str(if xs == [] { -x } else { reduce(xs, fn(a, b) -> a - b, x) }))
+
+# A Lisp inside Kiln is ~100x slower than Kiln, so this property uses fewer,
+# shorter lists (40 runs, up to 12 items) to keep the suite fast.
+test("sorting written in Lisp agrees with Kiln's sort", fn() -> forall_with(%{runs: 40, max_size: 12}, lists(small), fn(xs) {
+  let src = "(define (insert x xs)
+               (cond ((null? xs) (list x))
+                     ((<= x (car xs)) (cons x xs))
+                     (else (cons (car xs) (insert x (cdr xs))))))
+             (define (isort xs) (if (null? xs) '() (insert (car xs) (isort (cdr xs)))))
+             (isort '({nums_src(xs)}))"
+  value(src) == "(" + nums_src(sort(xs)) + ")"
+}))
+
+# Strings with the characters Kiln's printer escapes: the printer and reader
+# have to agree on every one of them.
+let tricky = strings_of("ab \"\\\n\t\r\{\}")
+
+property("printing then reading a string gives it back", tricky, fn(s) ->
+  lisp.read_all(lisp.to_str(s)) == [s])

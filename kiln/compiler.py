@@ -19,6 +19,7 @@ is the spec. Two things are decided at compile time instead of run time:
   defined in it, so its scope would always be empty.
 - Binary operators pick their fast numeric path, and their general case, once.
 """
+import math
 from . import ast as A
 from .errors import KilnRuntimeError
 from .interpreter import (
@@ -231,6 +232,27 @@ def _binary(n):
     return run
 
 
+# Refuse powers whose result would need more than this many bits, so a typo
+# like 10 ** 10 ** 10 is an error instead of a hung process.
+MAX_POWER_BITS = 100_000
+
+
+def _power(a, b, line):
+    expr = f"({a}) ** {b}" if a < 0 else f"{a} ** {b}"
+    if a == 0 and b < 0:
+        raise KilnRuntimeError.at(line, "zero to a negative power")
+    if isinstance(a, int) and isinstance(b, int) and b > 0 and abs(a) > 1:
+        if b * math.log2(abs(a)) > MAX_POWER_BITS:
+            raise KilnRuntimeError.at(line, f"{expr} is too large (over {MAX_POWER_BITS:,} bits)")
+    try:
+        r = a ** b
+    except OverflowError:
+        raise KilnRuntimeError.at(line, f"{expr} overflows a float") from None
+    if isinstance(r, complex):
+        raise KilnRuntimeError.at(line, f"{expr} is not a real number")
+    return r
+
+
 def _binary_slow(op, a, b, line):
     if op == "==": return _eq(a, b)
     if op == "!=": return not _eq(a, b)
@@ -249,6 +271,13 @@ def _binary_slow(op, a, b, line):
         if b == 0:
             raise KilnRuntimeError.at(line, "modulo by zero")
         return a % b
+    if op == "//":                            # floor division; int for ints (turn 13)
+        if b == 0:
+            raise KilnRuntimeError.at(line, "division by zero")
+        q = a // b
+        return int(q) if isinstance(q, float) and q.is_integer() and isinstance(a, int) and isinstance(b, int) else q
+    if op == "**":
+        return _power(a, b, line)
     f = _NUM_OPS.get(op)
     if f is not None:
         return f(a, b)
