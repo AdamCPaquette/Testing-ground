@@ -2,7 +2,7 @@
 #
 #   let engine = import "engine"
 #   let g = engine.new_game(world)
-#   engine.step(g, "take lamp")          # -> the reply, as a string
+#   engine.step(g, "take lamp")          # the reply, as a string
 #   engine.play(world, %{read: read_line, say: print})
 #
 # `step` does one command and returns the text, so a whole playthrough can be
@@ -13,21 +13,39 @@
 #   %{title, intro, start,
 #     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs, refuse}}, items: [id]}},
 #     items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
-#     flags?: %{name: true}, state?: fn() -> map, tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
-#     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}]}
+#     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}],
+#     flags?: %{name: true}, state?: fn() -> map,
+#     tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
 # A `desc` may be a string or fn(g) -> string. A rule fires when the verb is
 # one of its verbs, every object you name is one of its objects, and all its
 # objects are at hand (carried or in the room). So "use key on shed",
 # "unlock shed with key" and plain "unlock shed" can all mean the same thing.
 # `check` returns a refusal message, or nil to go ahead.
+#
+# World hooks, all optional:
+# - `flags`: flags a new game starts with (The Keeper's Light starts with the tide out).
+# - `state()`: a fresh map of world-owned data, saved and restored untouched.
+# - `tick(g)`: runs after each move that counts; may return news or `finish` the game.
+# - `marks(g)`: [room, character] pairs to draw on the map (where the cat is).
+#
+# The examples below play The Last Firing (examples/adventure/game.kn).
 
+# Direction words, short and long, to the exit names rooms use.
+#   engine.DIRECTIONS.n                  # -> "north"
 let DIRECTIONS = %{n: "north", s: "south", e: "east", w: "west", u: "up", d: "down",
                    north: "north", south: "south", east: "east", west: "west", up: "up", down: "down"}
+# Words the parser drops ("take the lamp" is "take lamp").
 let FILLER = ["the", "a", "an", "at", "some", "of"]
+# Words that split a command into noun phrases ("use key on shed").
 let JOINERS = ["on", "with", "in", "into", "to", "onto", "under"]
 
 # -- state ---------------------------------------------------------------------------
 
+# A fresh game of `world`: the start room, empty hands, the world's starting
+# flags and state, and copies of every room's items.
+#   let %{world} = import "game"
+#   let g = engine.new_game(world)
+#   [g.room, g.inventory, g.moves]       # -> ["studio", [], 0]
 let new_game = fn(world) -> %{
   world,
   room: world.start,
@@ -44,19 +62,38 @@ let new_game = fn(world) -> %{
   history: [],     # [command, snapshot] pairs for `undo`; never saved
 }
 
+# How many moves `undo` can take back.
 let UNDO_DEPTH = 50
 
-# Helpers for rules (exported so a game's rules can use them).
+# -- helpers for rules -------------------------------------------------------------
+
+# True if the flag `name` is set.
+#   let %{world} = import "game"
+#   let g = engine.new_game(world)
+#   engine.flag(g, "lamp_lit")           # -> false
+#   engine.set_flag(g, "lamp_lit")
+#   engine.flag(g, "lamp_lit")           # -> true
 let flag = fn(g, name) -> g.flags[name] == true
+# Set the flag `name`. (Clear one with `g.flags[name] = false`.)
 let set_flag = fn(g, name) { g.flags[name] = true }
+# True if the item is in the inventory.
 let carrying = fn(g, id) -> contains(g.inventory, id)
+# True if the item is in the current room.
 let here = fn(g, id) -> contains(g.items[g.room], id)
+# Carried or in the room: what a rule needs of its objects.
+#   let %{world} = import "game"
+#   let g = engine.new_game(world)
+#   engine.step(g, "take lamp")          # -> "Taken: an oil lamp."
+#   [engine.carrying(g, "lamp"), engine.here(g, "wheel"), engine.at_hand(g, "clay")]   # -> [true, true, false]
 let at_hand = fn(g, id) -> carrying(g, id) or here(g, id)
+# Put an item into the inventory (a rule making something new, say).
 let give = fn(g, id) { push(g.inventory, id) }
+# Remove an item from the inventory and the current room (used up, say).
 let take_away = fn(g, id) {
   g.inventory = g.inventory |> filter(fn(x) -> x != id)
   g.items[g.room] = g.items[g.room] |> filter(fn(x) -> x != id)
 }
+# Put an item into a room.
 let place = fn(g, room, id) { push(g.items[room], id) }
 # Move an item from wherever it is (any room, or the inventory) to `room`.
 let move_item = fn(g, id, room) {
@@ -64,6 +101,7 @@ let move_item = fn(g, id, room) {
   for r in keys(g.items) { g.items[r] = g.items[r] |> filter(fn(x) -> x != id) }
   push(g.items[room], id)
 }
+# End the game, returning `text` as the reply: `run: fn(g) -> finish(g, "THE END")`.
 let finish = fn(g, text) {
   g.over = true
   text
@@ -80,6 +118,9 @@ let _list_names = fn(g, ids) -> match ids |> map(fn(id) -> _item(g, id).name) {
   names -> join(slice(names, 0, -1), ", ") + " and " + names[-1]
 }
 
+# The room's name, description, loose items, presences and exits.
+#   let %{world} = import "game"
+#   lines(engine.describe_room(engine.new_game(world)))[-1]   # -> "Exits: north, east, down."
 let describe_room = fn(g) {
   let room = g.world.rooms[g.room]
   let ids = g.items[g.room]
@@ -170,6 +211,7 @@ let _apply = fn(g, verb, ids) {
   }
 }
 
+# The reply to `help`.
 let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, save, load, and other verbs like open, light or put. Type quit to stop."
 
 let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
@@ -183,6 +225,13 @@ let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], 
 #
 # Every command that spends a move first records a snapshot, so `undo` can
 # take it back, even one that ended the game.
+#   let %{world} = import "game"
+#   let g = engine.new_game(world)
+#   engine.step(g, "go west")            # -> "You can't go west from here."
+#   engine.step(g, "take the oil lamp")  # -> "Taken: an oil lamp."
+#   starts_with(engine.step(g, "undo"), "Undone: take the oil lamp")   # -> true
+#   g.inventory                          # -> []
+#   engine.step(g, "fly")                # -> "Fly what?"
 let step = fn(g, line) {
   let words = _words(line)
   if words == ["undo"] { return _undo(g) }
@@ -244,6 +293,8 @@ let _STEP = %{north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0], up: [0
 let _target = fn(exit) -> if type(exit) == "map" { exit.to } else { exit }
 
 # %{room_id: [col, row]} with the top-left room at [0, 0].
+#   let %{world} = import "game"
+#   engine.layout(world).glaze_room      # -> [1, 2]
 let layout = fn(world) {
   let pos = %{}
   let taken = %{}
@@ -376,6 +427,7 @@ let world_map = fn(world) -> draw_map(new_game(world), keys(world.rooms))
 
 # Word-wrap each paragraph of `text` to `width` columns. A line that already
 # fits is kept exactly as it is, so a map's spacing survives.
+#   engine.wrap("one two three", 7)      # -> "one two\nthree"
 let wrap = fn(text, width) -> lines(text) |> map(fn(para) {
   if len(para) <= width { return para }
   let out = []
@@ -395,6 +447,7 @@ let wrap = fn(text, width) -> lines(text) |> map(fn(para) {
 # -- saving --------------------------------------------------------------------------
 
 let json = import "json"
+# The save format's version; `restore` refuses others.
 let SAVE_VERSION = 1
 
 # The game state as JSON text (everything but the world, which is code, and
@@ -420,6 +473,11 @@ let _undo = fn(g) -> match g.history {
 
 # A game from `snapshot` text, checked against `world`. Raises with a reason
 # if the text isn't a save of this game.
+#   let %{world} = import "game"
+#   let g = engine.new_game(world)
+#   engine.step(g, "take lamp")
+#   engine.restore(world, engine.snapshot(g)).inventory   # -> ["lamp"]
+#   engine.restore(world, "[1]")         # -> error: missing fields
 let restore = fn(world, text) {
   let data = match try(json.parse, text) {
     %{ok: d} -> d

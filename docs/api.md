@@ -21,50 +21,89 @@ argument order makes each of these pipe-friendly:  xs |> map(f) |> sum
 #### `map(xs, f)`
 
 A new list of `f(x)` for each item.
+```kiln
+map([1, 2, 3], fn(x) -> x * 10)          # -> [10, 20, 30]
+```
 
 #### `filter(xs, keep)`
 
 The items for which `keep(x)` is truthy, in order.
+```kiln
+filter(range(10), fn(n) -> n % 3 == 0)   # -> [0, 3, 6, 9]
+```
 
 #### `reduce(xs, f, acc)`
 
 Folds the list from the left: `f(f(acc, x0), x1)` and so on. `acc` is the start.
+```kiln
+reduce(["a", "b", "c"], fn(acc, x) -> acc + x, ">")   # -> ">abc"
+```
 
 #### `each(xs, f)`
 
 Calls `f(x)` on each item for its effect, and returns `xs`, so it can sit in a pipeline.
+```kiln
+each([1, 2], print)                       # -> [1, 2]
+```
 
 #### `sum(xs)`
 
 The total of a list of numbers; 0 for an empty list.
+```kiln
+sum([1, 2, 3.5])                          # -> 6.5
+sum([])                                   # -> 0
+```
 
 #### `count(xs, pred)`
 
 How many items satisfy `pred`.
+```kiln
+count("mississippi", fn(c) -> c == "s")   # -> 4
+```
 
 #### `find(xs, pred)`
 
 The first item satisfying `pred`, or nil.
+```kiln
+find([4, 9, 16], fn(n) -> n > 5)          # -> 9
+find([], fn(_n) -> true)                  # -> nil
+```
 
 #### `any(xs, pred)`
 
 True if some item satisfies `pred` (stops at the first).
+```kiln
+any([1, 3, 4], fn(n) -> n % 2 == 0)       # -> true
+```
 
 #### `all(xs, pred)`
 
 True if every item satisfies `pred` (true for an empty list).
+```kiln
+all([], fn(_n) -> false)                  # -> true
+```
 
 #### `reverse(xs)`
 
 A reversed copy.
+```kiln
+reverse([1, 2, 3])                        # -> [3, 2, 1]
+```
 
 #### `take(xs, n)`
 
 The first `n` items (all of them if there are fewer).
+```kiln
+take(range(100), 3)                       # -> [0, 1, 2]
+take([1], 5)                              # -> [1]
+```
 
 #### `drop(xs, n)`
 
 Everything after the first `n` items.
+```kiln
+drop([1, 2, 3, 4], 3)                     # -> [4]
+```
 
 #### `enumerate(xs)`
 
@@ -73,77 +112,132 @@ Everything after the first `n` items.
 for [i, x] in enumerate(xs) { ... }
 ```
 
+```kiln
+enumerate(["a", "b"])                     # -> [[0, "a"], [1, "b"]]
+```
+
 #### `zip(a, b)`
 
 `[a[i], b[i]]` pairs, as long as the shorter list.
+```kiln
+zip([1, 2, 3], ["one", "two"])            # -> [[1, "one"], [2, "two"]]
+```
 
 ### Maps
 
 #### `from_entries(pairs)`
 
 [[k, v], ...] -> %{k: v, ...}; the inverse of entries(m).
+```kiln
+from_entries([["a", 1], ["b", 2]])        # -> %{a: 1, b: 2}
+```
 
 #### `group_by(xs, key_of)`
 
 Bucket items by key: group_by(words, len) -> %{[3]: ["cat", "dog"], ...}
+```kiln
+group_by(["cat", "ox", "dog"], len)        # -> %{[3]: ["cat", "dog"], [2]: ["ox"]}
+```
 
 #### `tally(xs)`
 
 Count occurrences: tally("banana") -> %{b: 1, a: 3, n: 2}
+```kiln
+tally("banana")                           # -> %{b: 1, a: 3, n: 2}
+```
 
 #### `map_values(m, f)`
 
 A map with the same keys and `f(value)` for each value.
+```kiln
+map_values(%{a: 1, b: 2}, fn(v) -> v * v)   # -> %{a: 1, b: 4}
+```
 
 ### More of the stdlib, in Kiln
 
 #### `min(xs)`
 
 min/max of a list of numbers or of strings; nil for an empty list.
+```kiln
+min([3, 1, 2])                            # -> 1
+min(["pear", "fig"])                      # -> "fig"
+min([])                                   # -> nil
+```
 
 #### `max(xs)`
 
 The largest of a list of numbers or strings; nil for an empty list.
+```kiln
+max([3, 1, 2])                            # -> 3
+```
 
 #### `flat_map(xs, f)`
 
 `map`, then the resulting lists joined into one.
+```kiln
+flat_map([1, 2], fn(n) -> [n, n])         # -> [1, 1, 2, 2]
+```
 
 #### `uniq(xs)`
 
 The items without repeats, keeping the first of each.
+```kiln
+uniq([3, 1, 3, 2, 1])                     # -> [3, 1, 2]
+```
 
 #### `lines(s)`
 
 Lines of text; a single final newline doesn't make an extra empty line.
+```kiln
+lines("a\nb\n")                           # -> ["a", "b"]
+lines("")                                 # -> []
+```
 
 #### `chars(s)`
 
 A string's characters, as a list of one-character strings.
+```kiln
+chars("kiln")                             # -> ["k", "i", "l", "n"]
+```
 
 #### `contains_text(s, sub)`
 
 True if `sub` occurs in the string `s`.
+```kiln
+contains_text("kiln", "il")               # -> true
+```
 
 #### `pad_left(s, width)`
 
 `s` with spaces added on the left to make it `width` characters.
+```kiln
+pad_left(42, 5)                           # -> "   42"
+```
 
 #### `pad_right(s, width)`
 
 `s` with spaces added on the right to make it `width` characters.
+```kiln
+pad_right("ab", 4) + "|"                  # -> "ab  |"
+```
 
 ### Constants for the math builtins (sin cos tan atan2 exp log)
 
 #### `pi`
 
 The ratio of a circle's circumference to its diameter.
+```kiln
+round(pi, 4)                              # -> 3.1416
+```
 
 *number 3.141592653589793.*
 
 #### `tau`
 
 2 × pi: a full turn in radians.
+```kiln
+tau == 2 * pi                             # -> true
+```
 
 *number 6.283185307179586.*
 
@@ -156,7 +250,7 @@ json: read and write JSON. A standard module, written in Kiln.
 let json = import "json"
 json.parse("[1, \{\"a\": true\}]")    # -> [1, %{a: true}]
 json.stringify(%{a: [1, nil]})        # -> "\{\"a\":[1,null]\}"
-json.pretty(value)                    # indented, two spaces per level
+json.pretty([1, 2])                   # -> "[\n  1,\n  2\n]"
 ```
 
 Mapping: object <-> map (string keys), array <-> list, null <-> nil.
@@ -199,34 +293,68 @@ returning the high 32 bits of the state, which are the well-mixed ones.
 #### `random.rng(seed)`
 
 A new generator from an integer seed. The same seed gives the same sequence.
+```kiln
+random.next(random.rng(7)) == random.next(random.rng(7))   # -> true
+```
 
 #### `random.next(r)`
 
 The next raw value: an integer in [0, 2^32).
+```kiln
+let r = random.rng(1)
+let x = random.next(r)
+x >= 0 and x < 4294967296                 # -> true
+```
 
 #### `random.int(r, lo, hi)`
 
 An integer in [lo, hi], both inclusive.
+```kiln
+let r = random.rng(2)
+uniq(map(range(200), fn(_i) -> random.int(r, 1, 3))) |> sort   # -> [1, 2, 3]
+random.int(r, 5, 4)                       # -> error: empty range
+```
 
 #### `random.float(r)`
 
 A float in [0, 1), advancing `r`.
+```kiln
+let x = random.float(random.rng(3))
+x >= 0 and x < 1                          # -> true
+```
 
 #### `random.bool(r)`
 
 True or false with even odds, advancing `r`.
+```kiln
+type(random.bool(random.rng(4)))          # -> "bool"
+```
 
 #### `random.choice(r, xs)`
 
 One item of a non-empty list, chosen evenly.
+```kiln
+random.choice(random.rng(5), ["only"])    # -> "only"
+random.choice(random.rng(5), [])          # -> error: empty list
+```
 
 #### `random.shuffle(r, xs)`
 
 Fisher-Yates on a copy.
+```kiln
+let xs = [1, 2, 3, 4, 5]
+sort(random.shuffle(random.rng(6), xs))    # -> [1, 2, 3, 4, 5]
+xs                                          # -> [1, 2, 3, 4, 5]
+```
 
 #### `random.split(r)`
 
 A new generator seeded from this one, so one stream can't disturb another.
+```kiln
+let r = random.rng(8)
+let s = random.split(r)
+random.next(s) != random.next(r)            # -> true
+```
 
 
 ## `prop`
@@ -271,6 +399,9 @@ tests are small.
 
 Integers in [lo, hi], shrinking toward 0 (or the bound nearest 0). Small
 sizes stay near that target; by size 100 the whole range is in play.
+```kiln
+all(prop.sample(prop.ints(-3, 3), 20), fn(n) -> n >= -3 and n <= 3)   # -> true
+```
 
 #### `prop.floats(lo, hi)`
 
@@ -285,14 +416,23 @@ A generator of true and false; shrinks toward false.
 #### `prop.constant(v)`
 
 A generator that always gives `v` (and never shrinks).
+```kiln
+prop.sample(prop.constant("x"), 2)          # -> ["x", "x"]
+```
 
 #### `prop.one_of(xs)`
 
 One of a list of values, shrinking toward the earlier ones.
+```kiln
+uniq(prop.sample(prop.one_of(["a"]), 3))     # -> ["a"]
+```
 
 #### `prop.lists(g)`
 
 Lists of `g` values, up to `size` long (and never more than 100).
+```kiln
+all(prop.sample(prop.lists(prop.bools), 5), fn(xs) -> type(xs) == "list")   # -> true
+```
 
 #### `prop.tuple(gs)`
 
@@ -305,6 +445,9 @@ A map with a generated value per key: record(%{name: strings(), age: ints(0, 120
 #### `prop.map_gen(g, f)`
 
 Transform generated values; shrinking still works on the originals.
+```kiln
+prop.sample(prop.map_gen(prop.constant(2), fn(n) -> n * n), 1)   # -> [4]
+```
 
 #### `prop.such_that(g, pred)`
 
@@ -325,6 +468,9 @@ A generator of short strings of letters, digits and a few symbols.
 
 Run a property; never raises. Returns %{ok: true, runs} or
 %{ok: false, input, original, reason, shrinks, tests, seed}.
+```kiln
+prop.check(prop.ints(0, 100), fn(n) -> n < 10, %{}).input   # -> 10
+```
 
 #### `prop.report(res)`
 
@@ -339,6 +485,10 @@ or the minimal failing case, its error and the seed to replay it.
 
 Checks a property and raises the `report` if it fails, so it works inside
 `test`.
+```kiln
+prop.forall(prop.ints(0, 9), fn(n) -> n < 10)   # -> true
+prop.forall(prop.ints(0, 9), fn(n) -> n < 5)    # -> error: input:    5
+```
 
 #### `prop.property(name, g, prop)`
 
@@ -355,7 +505,7 @@ draw: text graphics for the terminal and for notebooks. Written in Kiln.
 
 ```kiln
 let draw = import "draw"
-draw.spark([1, 5, 2, 8])                 # "▁▄▂█"
+draw.spark([1, 5, 2, 8])                 # "▁▅▂█"
 draw.bars([["cats", 3], ["dogs", 5]], 20) # a labelled horizontal bar chart
 draw.histogram(xs, 10, 30)               # bucket numbers, then bars
 draw.plot([sin, cos], 0, tau, 60, 12)    # a function chart with a y axis
@@ -378,16 +528,25 @@ printed, embedded in a notebook, or compared in a test.
 #### `draw.spark(xs)`
 
 A sparkline: one block character per number, scaled between min and max.
+```kiln
+draw.spark([1, 5, 2, 8])                  # -> "▁▅▂█"
+```
 
 #### `draw.bars(data, width)`
 
 Horizontal bars. `data` is a list of [label, value] pairs, or a map. The
 longest bar is `width` cells; values must not be negative.
+```kiln
+draw.bars([["a", 2], ["bb", 1]], 4)       # -> "a  │████ 2\nbb │██ 1"
+```
 
 #### `draw.buckets(xs, bins)`
 
 Count numbers into `bins` equal-width buckets over [min, max]; returns a list
 of [lo, hi, count]. The last bucket includes max.
+```kiln
+draw.buckets([1, 2, 2, 9], 2)             # -> [[1, 5.0, 3], [5.0, 9, 1]]
+```
 
 #### `draw.histogram(xs, bins, width)`
 
@@ -399,11 +558,17 @@ A histogram: buckets, drawn as bars labelled with each bucket's range.
 
 A blank braille canvas of `cols` × `rows` characters, that is 2 × `cols`
 by 4 × `rows` pixels.
+```kiln
+draw.canvas(3, 1).width                   # -> 6
+```
 
 #### `draw.dot(c, x, y)`
 
 Set the pixel at (x, y), rounding to the nearest pixel. Off-canvas pixels are
 ignored, so shapes can run off the edge.
+```kiln
+draw.render(draw.dot(draw.canvas(1, 1), 0, 0))   # -> "⠁"
+```
 
 #### `draw.is_set(c, x, y)`
 
@@ -412,6 +577,9 @@ True if the pixel at (`x`, `y`) is on.
 #### `draw.line(c, x0, y0, x1, y1)`
 
 A straight line between two pixels (Bresenham's algorithm, integer steps).
+```kiln
+draw.render(draw.line(draw.canvas(2, 1), 0, 0, 3, 0))   # -> "⠉⠉"
+```
 
 #### `draw.path(c, points)`
 
@@ -424,11 +592,17 @@ A circle outline around (cx, cy), by stepping round it.
 #### `draw.render(c)`
 
 The canvas as text: one line per character row.
+```kiln
+draw.render(draw.canvas(2, 1))             # -> "⠀⠀"
+```
 
 #### `draw.bitmap(grid)`
 
 A grid (a list of rows) drawn in braille. A cell is lit unless it is false,
 nil, 0 or a space.
+```kiln
+draw.bitmap(["##", "##", "##", "##"])     # -> "⣿"
+```
 
 ### Charts
 
@@ -446,6 +620,9 @@ A scatter plot of [x, y] points, with the ranges chosen to fit.
 #### `draw.sheet(cols, rows)`
 
 A blank text sheet of `cols` × `rows` character cells.
+```kiln
+draw.show(draw.write(draw.sheet(5, 1), 1, 0, "hi"))   # -> " hi"
+```
 
 #### `draw.put(s, x, y, ch)`
 
@@ -477,21 +654,34 @@ The box styles: corner, edge and side characters for each.
 #### `draw.box(s, x, y, w, h, style)`
 
 A w x h box outline (w, h >= 2) with its top-left corner at (x, y).
+```kiln
+draw.show(draw.box(draw.sheet(3, 2), 0, 0, 3, 2, "double"))   # -> "╔═╗\n╚═╝"
+```
 
 ### Junctions
 
 #### `draw.arms(ch)`
 
 The [up, right, down, left] weights of a box-drawing character, or nil.
+```kiln
+draw.arms("┤")                            # -> [1, 0, 1, 1]
+```
 
 #### `draw.glyph(a)`
 
 The character with these arms, or nil (Unicode has no heavy/double mixes).
+```kiln
+draw.glyph([0, 1, 1, 0])                  # -> "┌"
+```
 
 #### `draw.joint(old, new)`
 
 `new` drawn over `old`, arm by arm. If `new` isn't a line character it just
 replaces `old`, as with `put`; a blank or a letter under a line is replaced.
+```kiln
+draw.joint("│", "─")                      # -> "┼"
+draw.joint("║", "╶")                      # -> "╟"
+```
 
 #### `draw.join_at(s, x, y, ch)`
 
@@ -505,6 +695,9 @@ lines merge with what was meant, whatever order they're drawn in.
 A straight line from (x0, y0) to (x1, y1), which must share a row or a
 column, merged into what it crosses. Its ends only reach inward, so a link
 that stops on a box edge makes a tee, and two links that meet make a corner.
+```kiln
+draw.show(draw.link(draw.sheet(4, 1), 0, 0, 3, 0, "heavy"))   # -> "╺━━╸"
+```
 
 #### `draw.route(s, x0, y0, x1, y1, style, first)`
 
@@ -513,6 +706,9 @@ across first, then up or down; "v" goes up or down first. The two legs meet
 in a corner, and the ends merge into whatever they land on (so a route from
 one box edge to another makes a tee at each end). Points in line make a
 straight link. Returns the corner, [x, y].
+```kiln
+draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "h")   # -> [3, 0]
+```
 
 #### `draw.table(rows, opts)`
 
@@ -520,6 +716,10 @@ Rows of values as a boxed table. Numbers are right-aligned. Options:
 ```kiln
 header: true   rule off the first row (with a double rule if style is light)
 style:         light (default), heavy or double
+```
+
+```kiln
+draw.table([["n", "sq"], [3, 9]], %{header: true})   # -> "┌───┬────┐\n│ n │ sq │\n╞═══╪════╡\n│ 3 │  9 │\n└───┴────┘"
 ```
 
 #### `draw.show(s)`

@@ -49,6 +49,7 @@ let _shrink_int = fn(x, target) {
 
 # Integers in [lo, hi], shrinking toward 0 (or the bound nearest 0). Small
 # sizes stay near that target; by size 100 the whole range is in play.
+#   all(prop.sample(prop.ints(-3, 3), 20), fn(n) -> n >= -3 and n <= 3)   # -> true
 let ints = fn(lo, hi) {
   let target = if lo > 0 { lo } else if hi < 0 { hi } else { 0 }
   let draw = fn(r, size) {
@@ -86,9 +87,11 @@ let floats = fn(lo, hi) {
 let bools = _gen(fn(r, _size) -> random.bool(r), fn(b) -> if b { [false] } else { [] })
 
 # A generator that always gives `v` (and never shrinks).
+#   prop.sample(prop.constant("x"), 2)          # -> ["x", "x"]
 let constant = fn(v) -> _gen(fn(_r, _size) -> v, fn(_v) -> [])
 
 # One of a list of values, shrinking toward the earlier ones.
+#   uniq(prop.sample(prop.one_of(["a"]), 3))     # -> ["a"]
 let one_of = fn(xs) -> %{
   draw: fn(r, _size) -> random.int(r, 0, len(xs) - 1),
   shrink: fn(i) -> range(i),
@@ -96,6 +99,7 @@ let one_of = fn(xs) -> %{
 }
 
 # Lists of `g` values, up to `size` long (and never more than 100).
+#   all(prop.sample(prop.lists(prop.bools), 5), fn(xs) -> type(xs) == "list")   # -> true
 let lists = fn(g) -> %{
   draw: fn(r, size) -> map(range(random.int(r, 0, min([size, 100]))), fn(_i) -> g.draw(r, size)),
   shrink: fn(raw) {
@@ -167,6 +171,7 @@ let record = fn(spec) {
 }
 
 # Transform generated values; shrinking still works on the originals.
+#   prop.sample(prop.map_gen(prop.constant(2), fn(n) -> n * n), 1)   # -> [4]
 let map_gen = fn(g, f) -> %{draw: g.draw, shrink: g.shrink, view: fn(raw) -> f(g.view(raw))}
 
 # Only values satisfying `pred` (gives up after 1000 rejected draws in a row).
@@ -222,6 +227,7 @@ let _shrink = fn(g, prop, raw, reason, limit) {
 
 # Run a property; never raises. Returns %{ok: true, runs} or
 # %{ok: false, input, original, reason, shrinks, tests, seed}.
+#   prop.check(prop.ints(0, 100), fn(n) -> n < 10, %{}).input   # -> 10
 let check = fn(g, prop, opts) {
   let o = %{..._DEFAULTS, ...opts}
   let r = random.rng(o.seed)
@@ -257,6 +263,8 @@ let forall_with = fn(opts, g, prop) -> match check(g, prop, opts) {
 
 # Checks a property and raises the `report` if it fails, so it works inside
 # `test`.
+#   prop.forall(prop.ints(0, 9), fn(n) -> n < 10)   # -> true
+#   prop.forall(prop.ints(0, 9), fn(n) -> n < 5)    # -> error: input:    5
 let forall = fn(g, prop) -> forall_with(%{}, g, prop)
 
 # Register a property as a test for `python -m kiln test`.

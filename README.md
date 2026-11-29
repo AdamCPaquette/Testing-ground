@@ -309,6 +309,30 @@ reported (`documented: draw 30/30`), and a test runs `--check` so the page
 can't go stale. Writing it turned up 48 undocumented exports, which now all
 have comments.
 
+**Doctests.** `python -m kiln doc --test m.kn...` runs the examples in doc
+comments:
+
+```kiln
+# The items without repeats, keeping the first of each.
+#   uniq([3, 1, 3, 2, 1])                     # -> [3, 1, 2]
+#   random.int(r, 5, 4)                       # -> error: empty range
+```
+
+- A code block with a line ending in `# -> expected` runs top to bottom,
+  in one sandbox per module, with the module already bound to its name.
+- Each such line's value must `==` the expected expression. `# -> error:
+  text` expects an error whose message contains `text`.
+- Lines without an arrow run as setup, so an example has to be runnable as
+  written. A block with no arrow is an illustration and isn't run.
+- Failures show the file, line, expected value and the value it got.
+
+The stdlib and the adventure engine carry 90 examples, and a test runs them
+all. The first run caught a wrong sparkline in `draw`'s own header comment.
+
+**[`docs/adventure.md`](docs/adventure.md)** is the adventure engine's
+reference, with its world hooks. It is built with `--title "Adventure engine
+reference"`, and its examples play *The Last Firing*.
+
 ## Kiln running Kiln
 
 ```kiln
@@ -602,7 +626,8 @@ unchanged.
 | `kiln/host.py` | the outside world: args, stdin, stderr, files, exit, clock |
 | `kiln/repl.kn` | the REPL, written in Kiln on `context()`/`eval()` |
 | `kiln/notebook.kn` | `kiln notebook`, written in Kiln on `context()`/`eval()`/`capture()` |
-| `kiln/doc.kn` → `docs/api.md` | `kiln doc`, the API reference generator, written in Kiln |
+| `kiln/doc.kn` → `docs/api.md` | `kiln doc`, the API reference generator and doctest runner, written in Kiln |
+| `docs/adventure.md` | the adventure engine's reference, from `examples/adventure/engine.kn` |
 | `docs/tour.kn` → `docs/tour.md` | the language tour, as a notebook |
 | `docs/gallery.kn` → `docs/gallery.md` | text graphics with `draw`, as a notebook |
 | `kiln/__main__.py` | CLI and REPL |

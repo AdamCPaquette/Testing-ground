@@ -3,6 +3,7 @@
 # argument order makes each of these pipe-friendly:  xs |> map(f) |> sum
 
 # A new list of `f(x)` for each item.
+#   map([1, 2, 3], fn(x) -> x * 10)          # -> [10, 20, 30]
 let map = fn(xs, f) {
   let out = []
   for x in xs { push(out, f(x)) }
@@ -10,6 +11,7 @@ let map = fn(xs, f) {
 }
 
 # The items for which `keep(x)` is truthy, in order.
+#   filter(range(10), fn(n) -> n % 3 == 0)   # -> [0, 3, 6, 9]
 let filter = fn(xs, keep) {
   let out = []
   for x in xs { if keep(x) { push(out, x) } }
@@ -17,35 +19,44 @@ let filter = fn(xs, keep) {
 }
 
 # Folds the list from the left: `f(f(acc, x0), x1)` and so on. `acc` is the start.
+#   reduce(["a", "b", "c"], fn(acc, x) -> acc + x, ">")   # -> ">abc"
 let reduce = fn(xs, f, acc) {
   for x in xs { acc = f(acc, x) }
   acc
 }
 
 # Calls `f(x)` on each item for its effect, and returns `xs`, so it can sit in a pipeline.
+#   each([1, 2], print)                       # -> [1, 2]
 let each = fn(xs, f) {
   for x in xs { f(x) }
   xs
 }
 
 # The total of a list of numbers; 0 for an empty list.
+#   sum([1, 2, 3.5])                          # -> 6.5
+#   sum([])                                   # -> 0
 let sum = fn(xs) -> reduce(xs, fn(a, b) -> a + b, 0)
 
 # How many items satisfy `pred`.
+#   count("mississippi", fn(c) -> c == "s")   # -> 4
 let count = fn(xs, pred) -> reduce(xs, fn(n, x) -> if pred(x) { n + 1 } else { n }, 0)
 
 # The first item satisfying `pred`, or nil.
+#   find([4, 9, 16], fn(n) -> n > 5)          # -> 9
+#   find([], fn(_n) -> true)                  # -> nil
 let find = fn(xs, pred) {
   for x in xs { if pred(x) { break x } }
 }
 
 # True if some item satisfies `pred` (stops at the first).
+#   any([1, 3, 4], fn(n) -> n % 2 == 0)       # -> true
 let any = fn(xs, pred) {
   for x in xs { if pred(x) { return true } }
   false
 }
 
 # True if every item satisfies `pred` (true for an empty list).
+#   all([], fn(_n) -> false)                  # -> true
 let all = fn(xs, pred) {
   for x in xs { if not pred(x) { return false } }
   true
@@ -56,6 +67,7 @@ let all = fn(xs, pred) {
 # any(xs, fn(x) -> x == target).
 
 # A reversed copy.
+#   reverse([1, 2, 3])                        # -> [3, 2, 1]
 let reverse = fn(xs) {
   let out = []
   let i = len(xs) - 1
@@ -64,6 +76,8 @@ let reverse = fn(xs) {
 }
 
 # The first `n` items (all of them if there are fewer).
+#   take(range(100), 3)                       # -> [0, 1, 2]
+#   take([1], 5)                              # -> [1]
 let take = fn(xs, n) {
   let out = []
   for x in xs {
@@ -74,6 +88,7 @@ let take = fn(xs, n) {
 }
 
 # Everything after the first `n` items.
+#   drop([1, 2, 3, 4], 3)                     # -> [4]
 let drop = fn(xs, n) {
   let out = []
   let i = 0
@@ -86,6 +101,8 @@ let drop = fn(xs, n) {
 
 # `[index, item]` pairs, counting from 0:
 #   for [i, x] in enumerate(xs) { ... }
+#
+#   enumerate(["a", "b"])                     # -> [[0, "a"], [1, "b"]]
 let enumerate = fn(xs) {
   let out = []
   let i = 0
@@ -94,6 +111,7 @@ let enumerate = fn(xs) {
 }
 
 # `[a[i], b[i]]` pairs, as long as the shorter list.
+#   zip([1, 2, 3], ["one", "two"])            # -> [[1, "one"], [2, "two"]]
 let zip = fn(a, b) {
   let out = []
   let i = 0
@@ -107,6 +125,7 @@ let zip = fn(a, b) {
 # -- maps (turn 3) ------------------------------------------------------------
 
 # [[k, v], ...] -> %{k: v, ...}; the inverse of entries(m).
+#   from_entries([["a", 1], ["b", 2]])        # -> %{a: 1, b: 2}
 let from_entries = fn(pairs) {
   let out = %{}
   for [k, v] in pairs { out[k] = v }
@@ -114,6 +133,7 @@ let from_entries = fn(pairs) {
 }
 
 # Bucket items by key: group_by(words, len) -> %{[3]: ["cat", "dog"], ...}
+#   group_by(["cat", "ox", "dog"], len)        # -> %{[3]: ["cat", "dog"], [2]: ["ox"]}
 let group_by = fn(xs, key_of) {
   let out = %{}
   for x in xs {
@@ -124,6 +144,7 @@ let group_by = fn(xs, key_of) {
 }
 
 # Count occurrences: tally("banana") -> %{b: 1, a: 3, n: 2}
+#   tally("banana")                           # -> %{b: 1, a: 3, n: 2}
 let tally = fn(xs) {
   let out = %{}
   for x in xs { out[x] = (out[x] or 0) + 1 }
@@ -131,22 +152,28 @@ let tally = fn(xs) {
 }
 
 # A map with the same keys and `f(value)` for each value.
+#   map_values(%{a: 1, b: 2}, fn(v) -> v * v)   # -> %{a: 1, b: 4}
 let map_values = fn(m, f) -> entries(m) |> map(fn([k, v]) -> [k, f(v)]) |> from_entries
 
 # -- turn 6: more of the stdlib, in Kiln ------------------------------------
 
 # min/max of a list of numbers or of strings; nil for an empty list.
+#   min([3, 1, 2])                            # -> 1
+#   min(["pear", "fig"])                      # -> "fig"
+#   min([])                                   # -> nil
 let min = fn(xs) -> match xs {
   [] -> nil
   [first, ...rest] -> reduce(rest, fn(a, b) -> if b < a { b } else { a }, first)
 }
 # The largest of a list of numbers or strings; nil for an empty list.
+#   max([3, 1, 2])                            # -> 3
 let max = fn(xs) -> match xs {
   [] -> nil
   [first, ...rest] -> reduce(rest, fn(a, b) -> if b > a { b } else { a }, first)
 }
 
 # `map`, then the resulting lists joined into one.
+#   flat_map([1, 2], fn(n) -> [n, n])         # -> [1, 1, 2, 2]
 let flat_map = fn(xs, f) {
   let out = []
   for x in xs { for y in f(x) { push(out, y) } }
@@ -154,6 +181,7 @@ let flat_map = fn(xs, f) {
 }
 
 # The items without repeats, keeping the first of each.
+#   uniq([3, 1, 3, 2, 1])                     # -> [3, 1, 2]
 let uniq = fn(xs) {
   let seen = %{}
   let out = []
@@ -164,18 +192,24 @@ let uniq = fn(xs) {
 }
 
 # Lines of text; a single final newline doesn't make an extra empty line.
+#   lines("a\nb\n")                           # -> ["a", "b"]
+#   lines("")                                 # -> []
 let lines = fn(s) -> if s == "" { [] } else { split(if ends_with(s, "\n") { slice(s, 0, -1) } else { s }, "\n") }
 # A string's characters, as a list of one-character strings.
+#   chars("kiln")                             # -> ["k", "i", "l", "n"]
 let chars = fn(s) -> [...s]
 # True if `sub` occurs in the string `s`.
+#   contains_text("kiln", "il")               # -> true
 let contains_text = fn(s, sub) -> index_of(s, sub) != nil
 
 # `s` with spaces added on the left to make it `width` characters.
+#   pad_left(42, 5)                           # -> "   42"
 let pad_left = fn(s, width) {
   let s = str(s)
   "{repeat(" ", max([0, width - len(s)]))}{s}"
 }
 # `s` with spaces added on the right to make it `width` characters.
+#   pad_right("ab", 4) + "|"                  # -> "ab  |"
 let pad_right = fn(s, width) {
   let s = str(s)
   "{s}{repeat(" ", max([0, width - len(s)]))}"
@@ -184,6 +218,8 @@ let pad_right = fn(s, width) {
 # -- turn 22: constants for the math builtins (sin cos tan atan2 exp log) -----
 
 # The ratio of a circle's circumference to its diameter.
+#   round(pi, 4)                              # -> 3.1416
 let pi = 3.141592653589793
 # 2 × pi: a full turn in radians.
+#   tau == 2 * pi                             # -> true
 let tau = 2 * pi

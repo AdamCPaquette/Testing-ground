@@ -1,7 +1,7 @@
 # draw: text graphics for the terminal and for notebooks. Written in Kiln.
 #
 #   let draw = import "draw"
-#   draw.spark([1, 5, 2, 8])                 # "▁▄▂█"
+#   draw.spark([1, 5, 2, 8])                 # "▁▅▂█"
 #   draw.bars([["cats", 3], ["dogs", 5]], 20) # a labelled horizontal bar chart
 #   draw.histogram(xs, 10, 30)               # bucket numbers, then bars
 #   draw.plot([sin, cos], 0, tau, 60, 12)    # a function chart with a y axis
@@ -22,6 +22,7 @@ let _TICKS = "▁▂▃▄▅▆▇█"
 let _EIGHTHS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
 
 # A sparkline: one block character per number, scaled between min and max.
+#   draw.spark([1, 5, 2, 8])                  # -> "▁▅▂█"
 let spark = fn(xs) {
   if len(xs) == 0 { return "" }
   let lo = min(xs)
@@ -39,6 +40,7 @@ let _num = fn(x) -> if type(x) == "number" and floor(x) != x { str(round(x, 2)) 
 
 # Horizontal bars. `data` is a list of [label, value] pairs, or a map. The
 # longest bar is `width` cells; values must not be negative.
+#   draw.bars([["a", 2], ["bb", 1]], 4)       # -> "a  │████ 2\nbb │██ 1"
 let bars = fn(data, width) {
   let rows = if type(data) == "map" { entries(data) } else { data }
   if len(rows) == 0 { return "" }
@@ -54,6 +56,7 @@ let bars = fn(data, width) {
 
 # Count numbers into `bins` equal-width buckets over [min, max]; returns a list
 # of [lo, hi, count]. The last bucket includes max.
+#   draw.buckets([1, 2, 2, 9], 2)             # -> [[1, 5.0, 3], [5.0, 9, 1]]
 let buckets = fn(xs, bins) {
   if len(xs) == 0 or bins < 1 { return [] }
   let lo = min(xs)
@@ -81,6 +84,7 @@ let _BITS = [[1, 2, 4, 64], [8, 16, 32, 128]]
 
 # A blank braille canvas of `cols` × `rows` characters, that is 2 × `cols`
 # by 4 × `rows` pixels.
+#   draw.canvas(3, 1).width                   # -> 6
 let canvas = fn(cols, rows) {
   if cols < 1 or rows < 1 { error("draw.canvas: size must be at least 1x1, got {cols}x{rows}") }
   %{cols: cols, rows: rows, width: cols * 2, height: rows * 4, cells: map(range(cols * rows), fn(_i) -> 0)}
@@ -88,6 +92,7 @@ let canvas = fn(cols, rows) {
 
 # Set the pixel at (x, y), rounding to the nearest pixel. Off-canvas pixels are
 # ignored, so shapes can run off the edge.
+#   draw.render(draw.dot(draw.canvas(1, 1), 0, 0))   # -> "⠁"
 let dot = fn(c, x, y) {
   let px = floor(x + 0.5)
   let py = floor(y + 0.5)
@@ -106,6 +111,7 @@ let is_set = fn(c, x, y) {
 }
 
 # A straight line between two pixels (Bresenham's algorithm, integer steps).
+#   draw.render(draw.line(draw.canvas(2, 1), 0, 0, 3, 0))   # -> "⠉⠉"
 let line = fn(c, x0, y0, x1, y1) {
   let x = floor(x0 + 0.5)
   let y = floor(y0 + 0.5)
@@ -144,6 +150,7 @@ let circle = fn(c, cx, cy, r) {
 }
 
 # The canvas as text: one line per character row.
+#   draw.render(draw.canvas(2, 1))             # -> "⠀⠀"
 let render = fn(c) {
   let lines = map(range(c.rows), fn(r) ->
     join(map(range(c.cols), fn(k) -> chr(10240 + c.cells[r * c.cols + k])), ""))
@@ -156,6 +163,7 @@ let _lit = fn(v) -> not (v == false or v == nil or v == 0 or v == " ")
 
 # A grid (a list of rows) drawn in braille. A cell is lit unless it is false,
 # nil, 0 or a space.
+#   draw.bitmap(["##", "##", "##", "##"])     # -> "⣿"
 let bitmap = fn(grid) {
   let h = len(grid)
   let w = if h == 0 { 0 } else { max(map(grid, len)) }
@@ -231,6 +239,7 @@ let scatter = fn(points, cols, rows) {
 #   print(draw.show(s))                       # trailing spaces are trimmed
 
 # A blank text sheet of `cols` × `rows` character cells.
+#   draw.show(draw.write(draw.sheet(5, 1), 1, 0, "hi"))   # -> " hi"
 let sheet = fn(cols, rows) {
   if cols < 1 or rows < 1 { error("draw.sheet: size must be at least 1x1, got {cols}x{rows}") }
   %{cols, rows, cells: map(range(rows), fn(_r) -> map(range(cols), fn(_c) -> " ")), joins: %{}}
@@ -273,6 +282,7 @@ let BOX_STYLES = %{
 }
 
 # A w x h box outline (w, h >= 2) with its top-left corner at (x, y).
+#   draw.show(draw.box(draw.sheet(3, 2), 0, 0, 3, 2, "double"))   # -> "╔═╗\n╚═╝"
 let box = fn(s, x, y, w, h, style) {
   let parts = BOX_STYLES[style]
   if parts == nil { error("draw.box: unknown style {repr(style)}; try one of {join(keys(BOX_STYLES), ", ")}") }
@@ -322,9 +332,11 @@ for entry in flat_map(_JOINTS, split) {
 let _WEIGHTS = %{light: 1, heavy: 2, double: 3}
 
 # The [up, right, down, left] weights of a box-drawing character, or nil.
+#   draw.arms("┤")                            # -> [1, 0, 1, 1]
 let arms = fn(ch) -> _arms_of[ch]
 
 # The character with these arms, or nil (Unicode has no heavy/double mixes).
+#   draw.glyph([0, 1, 1, 0])                  # -> "┌"
 let glyph = fn(a) -> _glyph_of[join(map(a, str), "")]
 
 let _NONE = [0, 0, 0, 0]
@@ -342,6 +354,8 @@ let _merge = fn(a, b) {
 
 # `new` drawn over `old`, arm by arm. If `new` isn't a line character it just
 # replaces `old`, as with `put`; a blank or a letter under a line is replaced.
+#   draw.joint("│", "─")                      # -> "┼"
+#   draw.joint("║", "╶")                      # -> "╟"
 let joint = fn(old, new) -> match arms(new) {
   nil -> new
   b -> _merge(arms(old) or _NONE, b)
@@ -370,6 +384,7 @@ let _weight = fn(style) -> _WEIGHTS[style] or error("draw.link: unknown weight {
 # A straight line from (x0, y0) to (x1, y1), which must share a row or a
 # column, merged into what it crosses. Its ends only reach inward, so a link
 # that stops on a box edge makes a tee, and two links that meet make a corner.
+#   draw.show(draw.link(draw.sheet(4, 1), 0, 0, 3, 0, "heavy"))   # -> "╺━━╸"
 let link = fn(s, x0, y0, x1, y1, style) {
   let w = _weight(style)
   if y0 == y1 {
@@ -393,6 +408,7 @@ let link = fn(s, x0, y0, x1, y1, style) {
 # in a corner, and the ends merge into whatever they land on (so a route from
 # one box edge to another makes a tee at each end). Points in line make a
 # straight link. Returns the corner, [x, y].
+#   draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "h")   # -> [3, 0]
 let route = fn(s, x0, y0, x1, y1, style, first) {
   let corner = match first {
     "h" -> [x1, y0]
@@ -414,6 +430,8 @@ let _cell = fn(v) -> if type(v) == "string" { v } else { _num(v) }
 # Rows of values as a boxed table. Numbers are right-aligned. Options:
 #   header: true   rule off the first row (with a double rule if style is light)
 #   style:         light (default), heavy or double
+#
+#   draw.table([["n", "sq"], [3, 9]], %{header: true})   # -> "┌───┬────┐\n│ n │ sq │\n╞═══╪════╡\n│ 3 │  9 │\n└───┴────┘"
 let table = fn(rows, opts) {
   if len(rows) == 0 { error("draw.table: no rows") }
   let style = opts.style or "light"

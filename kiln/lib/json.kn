@@ -3,7 +3,7 @@
 #   let json = import "json"
 #   json.parse("[1, \{\"a\": true\}]")    # -> [1, %{a: true}]
 #   json.stringify(%{a: [1, nil]})        # -> "\{\"a\":[1,null]\}"
-#   json.pretty(value)                    # indented, two spaces per level
+#   json.pretty([1, 2])                   # -> "[\n  1,\n  2\n]"
 #
 # Mapping: object <-> map (string keys), array <-> list, null <-> nil.
 # Bad input raises an error naming the offset, e.g. "json: expected ':' at 7".
