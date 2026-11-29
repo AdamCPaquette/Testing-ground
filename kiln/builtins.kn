@@ -1,0 +1,291 @@
+# The builtins: the functions written in Python (kiln/interpreter.py and
+# kiln/host.py), which every program and context starts with. This file exists
+# so `kiln doc` can document them like any module: each definition below
+# just re-binds a builtin to itself, and the comment after it gives the
+# parameters (Python functions don't carry Kiln parameter names). A `?` marks
+# an optional parameter. A test checks that every builtin is listed here.
+#
+# The functions written in Kiln (`map`, `filter`, `lines`, ...) are in the
+# prelude's section. Inside a sandbox (`context(%{allow})`) the builtins in the
+# files, stdio, process and clock groups raise instead of running.
+
+# -- core ----------------------------------------------------------------------
+
+# Prints its arguments separated by spaces, then a newline. Strings print
+# without quotes; everything else prints as `repr` would. Returns nil.
+#   print("total:", [1, 2])    # total: [1, 2]
+let print = print  # (...values)
+
+# The number of items in a list, entries in a map, or characters in a string.
+#   len([1, 2, 3])    # -> 3
+#   len(%{a: 1})      # -> 1
+#   len("héllo")      # -> 5
+let len = len  # (xs)
+
+# Adds `x` to the end of the list `xs`, in place, and returns `xs`.
+#   let xs = [1]
+#   push(xs, 2)     # -> [1, 2]
+#   xs              # -> [1, 2]
+let push = push  # (xs, x)
+
+# Removes and returns the last item of a list. An error if it is empty.
+#   let xs = [1, 2, 3]
+#   pop(xs)     # -> 3
+#   xs          # -> [1, 2]
+#   pop([])     # -> error: empty
+let pop = pop  # (xs)
+
+# The integers from `start` up to but not including `end`. With one argument,
+# from 0.
+#   range(4)       # -> [0, 1, 2, 3]
+#   range(2, 5)    # -> [2, 3, 4]
+#   range(3, 1)    # -> []
+let range = range  # (start, end?)
+
+# The type of a value, as a string: "nil", "bool", "number", "string",
+# "list", "map" or "fn".
+#   map([nil, true, 1.5, "s", [], %{}, len], type)    # -> ["nil", "bool", "number", "string", "list", "map", "fn"]
+let type = type  # (x)
+
+# A value as display text: strings as they are, everything else as `repr`.
+#   str(42)        # -> "42"
+#   str("hi")      # -> "hi"
+#   str([1, "a"])  # -> "[1, \"a\"]"
+let str = str  # (x)
+
+# A value as source-like text, with strings quoted.
+#   repr("hi")       # -> "\"hi\""
+#   repr(%{a: nil})  # -> "%\{a: nil\}"
+let repr = repr  # (x)
+
+# The items of a list as strings (each through `str`), with `sep` between.
+#   join([1, 2, 3], ", ")    # -> "1, 2, 3"
+#   join([], "-")            # -> ""
+let join = join  # (xs, sep)
+
+# True if the list `xs` has an item equal to `x` (or the map has key `x`).
+#   contains([1, 2], 2)    # -> true
+#   contains(["a"], "b")   # -> false
+let contains = contains  # (xs, x)
+
+# -- maps ----------------------------------------------------------------------
+
+# A map's keys, in insertion order.
+#   keys(%{b: 1, a: 2})    # -> ["b", "a"]
+let keys = keys  # (m)
+
+# A map's values, in insertion order.
+#   values(%{b: 1, a: 2})    # -> [1, 2]
+let values = values  # (m)
+
+# A map's `[key, value]` pairs, in insertion order.
+#   entries(%{a: 1})    # -> [["a", 1]]
+let entries = entries  # (m)
+
+# True if the map has the key (even if its value is nil).
+#   has(%{a: nil}, "a")    # -> true
+#   has(%{a: 1}, "b")      # -> false
+let has = has  # (m, key)
+
+# Removes a key from a map, in place, and returns its value.
+#   let m = %{a: 1, b: 2}
+#   remove(m, "a")    # -> 1
+#   m                 # -> %{b: 2}
+let remove = remove  # (m, key)
+
+# -- strings -------------------------------------------------------------------
+
+# A string split on `sep`; with no `sep`, on runs of whitespace; with `sep`
+# "", into characters.
+#   split("a b  c")        # -> ["a", "b", "c"]
+#   split("1,2,,3", ",")   # -> ["1", "2", "", "3"]
+#   split("abc", "")       # -> ["a", "b", "c"]
+let split = split  # (s, sep?)
+
+# Upper-case and lower-case copies of a string.
+#   upper("Kiln")    # -> "KILN"
+#   lower("Kiln")    # -> "kiln"
+let upper = upper  # (s)
+let lower = lower  # (s)
+
+# A string without whitespace at either end.
+#   trim("  hi \n")    # -> "hi"
+let trim = trim  # (s)
+
+# Whether a string begins or ends with another.
+#   starts_with("kiln.kn", "kiln")    # -> true
+#   ends_with("kiln.kn", ".kn")       # -> true
+let starts_with = starts_with  # (s, prefix)
+let ends_with = ends_with  # (s, suffix)
+
+# Every occurrence of `old` in `s` replaced with `new`.
+#   replace("a-b-c", "-", "+")    # -> "a+b+c"
+let replace = replace  # (s, old, new)
+
+# A string repeated `n` times.
+#   repeat("ab", 3)    # -> "ababab"
+let repeat = repeat  # (s, n)
+
+# The position of `x` in a string or a list, or nil if it isn't there.
+#   index_of("kiln", "l")     # -> 2
+#   index_of([5, 6, 7], 7)    # -> 2
+#   index_of("kiln", "z")     # -> nil
+let index_of = index_of  # (xs, x)
+
+# A number parsed from a decimal string (an integer, a float or an exponent),
+# or nil if it isn't one. Hex and binary are for literals in source only.
+#   num("42")       # -> 42
+#   num("4.5")      # -> 4.5
+#   num("1e3")      # -> 1000
+#   num("0xff")     # -> nil
+#   num("four")     # -> nil
+let num = num  # (s)
+
+# A character's code point, and the character for a code point.
+#   ord("A")    # -> 65
+#   chr(9731)   # -> "☃"
+let ord = ord  # (ch)
+let chr = chr  # (n)
+
+# Part of a list or string, from `start` up to (not including) `end`.
+# Negative positions count from the end.
+#   slice([1, 2, 3, 4], 1, 3)    # -> [2, 3]
+#   slice("kiln.kn", -3)         # -> ".kn"
+let slice = slice  # (xs, start, end?)
+
+# -- numbers -------------------------------------------------------------------
+
+# Absolute value, rounding down, and rounding up.
+#   abs(-3)       # -> 3
+#   floor(2.7)    # -> 2
+#   ceil(2.1)     # -> 3
+let abs = abs  # (x)
+let floor = floor  # (x)
+let ceil = ceil  # (x)
+
+# `x` rounded to the nearest integer, or to `digits` decimal places.
+#   round(2.567)       # -> 3
+#   round(2.567, 2)    # -> 2.57
+let round = round  # (x, digits?)
+
+# The square root. An error for a negative number.
+#   sqrt(16)    # -> 4
+#   sqrt(-1)    # -> error: sqrt
+let sqrt = sqrt  # (x)
+
+# Trigonometry, in radians.
+#   sin(0)                # -> 0
+#   round(cos(pi), 6)     # -> -1
+#   round(tan(pi / 4), 6) # -> 1
+#   round(atan2(1, 1) * 4, 6) == round(pi, 6)    # -> true
+let sin = sin  # (x)
+let cos = cos  # (x)
+let tan = tan  # (x)
+let atan2 = atan2  # (y, x)
+
+# e to the power `x`, and the logarithm of `x` (natural, or in `base`).
+#   exp(0)          # -> 1
+#   log(8, 2)       # -> 3
+#   log(0)          # -> error: log
+let exp = exp  # (x)
+let log = log  # (x, base?)
+
+# -- ordering ------------------------------------------------------------------
+
+# A sorted copy of a list of numbers or strings. Stable.
+#   sort([3, 1, 2])            # -> [1, 2, 3]
+#   sort(["pear", "fig"])      # -> ["fig", "pear"]
+let sort = sort  # (xs)
+
+# A copy sorted by `key(x)`: a number, a string, or a list of those (compared
+# item by item). Stable, so equal keys keep their order.
+#   sort_by(["ccc", "a", "bb"], len)                # -> ["a", "bb", "ccc"]
+#   sort_by([[1, "b"], [2, "a"], [1, "a"]], fn(p) -> [-p[0], p[1]])    # -> [[2, "a"], [1, "a"], [1, "b"]]
+let sort_by = sort_by  # (xs, key)
+
+# -- errors and tests ----------------------------------------------------------
+
+# Raises an error carrying `value`: a message string, or any value (which
+# `try` hands back as `value`).
+#   error("bad input")    # -> error: bad input
+let error = error  # (value)
+
+# Calls `f(...args)` and returns `%{ok: result}`, or, if it raised,
+# `%{err, value, line, file, trace, kind, report, incomplete}`.
+#   try(fn() -> 1 + 1)                # -> %{ok: 2}
+#   try(fn() -> error("no")).err      # -> "no"
+#   try(error, %{code: 7}).value      # -> %{code: 7}
+let try = try  # (f, ...args)
+
+# Raises unless `cond` is truthy, and returns true. The optional message is
+# added to the error.
+#   assert(1 < 2)               # -> true
+#   assert(false, "nope")       # -> error: nope
+let assert = assert  # (cond, message?)
+
+# Raises unless `actual == expected`, showing both; returns true.
+#   assert_eq(1 + 1, 2)     # -> true
+#   assert_eq([1], [2])     # -> error: expected [2], got [1]
+let assert_eq = assert_eq  # (actual, expected, message?)
+
+# Registers a test for `kiln test`: `f` is run with no arguments, and it fails
+# if it raises.
+#   test("addition", fn() -> assert_eq(1 + 1, 2))
+let test = test  # (name, f)
+
+# -- running Kiln --------------------------------------------------------------
+
+# A fresh top-level scope for `eval` (the builtins and the prelude). With
+# options it is a sandbox: `allow` lists the capability groups it gets (files,
+# stdio, process, clock, import), and `steps` limits each eval.
+#   let c = context()
+#   eval(c, "let x = 6 * 7")
+#   eval(c, "x")                               # -> 42
+#   eval(context(%{}), "now()")                # -> error: not allowed
+let context = context  # (options?)
+
+# Runs Kiln source in a context and returns the value of its last expression.
+# Definitions stay in the context for later evals. `name` labels errors.
+let eval = eval  # (ctx, src, name?)
+
+# Calls `f(...args)` with `print` collected instead of shown, and returns
+# `%{value, output}` with output as a list of lines.
+#   capture(fn() { print("hi"); 7 })    # -> %{value: 7, output: ["hi"]}
+let capture = capture  # (f, ...args)
+
+# -- the outside world (kiln/host.py) ------------------------------------------
+
+# The program's command-line arguments, after the program's name.
+#   python -m kiln prog.kn a b      # args() is ["a", "b"]
+let args = args  # ()
+
+# One line of standard input (without its newline), or nil at the end.
+# The prompt, if given, is shown first.
+let read_line = read_line  # (prompt?)
+
+# All of standard input, as one string.
+let read_stdin = read_stdin  # ()
+
+# Like `print`, to standard error.
+let eprint = eprint  # (...values)
+
+# Ends the program with an exit status (default 0). It can't be caught by
+# `try`, and in `kiln test` it fails the test.
+let exit = exit  # (status?)
+
+# Seconds since the epoch, as a float. For timing: `let t = now()`.
+let now = now  # ()
+
+# The text of a file (UTF-8), replacing it, or adding to its end.
+#   write_file("notes.txt", "one\n")
+#   append_file("notes.txt", "two\n")
+#   read_file("notes.txt")      # "one\ntwo\n"
+let read_file = read_file  # (path)
+let write_file = write_file  # (path, text)
+let append_file = append_file  # (path, text)
+
+# Whether a path exists, whether it's a directory, and a directory's entries
+# (sorted names, without the path).
+let exists = exists  # (path)
+let is_dir = is_dir  # (path)
+let list_dir = list_dir  # (path)

@@ -416,8 +416,13 @@ class Interpreter:
             raise KilnRuntimeError(f"len() of {type_name(x)}")
 
         def push(lst, x):
-            lst.append(x)
+            need("list", "push", lst).append(x)
             return lst
+
+        def pop(lst):
+            if not need("list", "pop", lst):
+                raise KilnRuntimeError("pop() of an empty list")
+            return lst.pop()
 
         def repeat(s, n):
             need("string", "repeat", s)
@@ -648,7 +653,7 @@ class Interpreter:
             "has": lambda m, k: _key(k) in need_map("has", m),
             "remove": remove,
             "print": print_, "len": len_, "push": push, "range": range_,
-            "type": type_name, "str": self.show, "pop": lambda l: l.pop(),
+            "type": type_name, "str": self.show, "pop": pop,
         }
         builtins.update(host_builtins(self.host, need, self.show, KilnRuntimeError, self.charge))
         builtins.update(self._eval_builtins(need))
@@ -887,6 +892,12 @@ class Interpreter:
             if isinstance(callee, Builtin):
                 raise KilnRuntimeError.at(line, _builtin_type_error(callee, args, e)) from None
             raise
+        except (OverflowError, ValueError) as e:
+            # Arithmetic a builtin can't do: floor(inf), sin(inf), range(10 ** 30).
+            # Found by fuzzing every builtin (tests/test_builtins.py).
+            if isinstance(callee, Builtin):
+                raise KilnRuntimeError.at(line, f"{callee.name}(): {_arith_reason(e)}") from None
+            raise
         finally:
             self.depth -= 1
             if prof is not None:
@@ -905,6 +916,15 @@ _NUM_OPS = {
     "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
     "==": operator.eq, "!=": operator.ne,
 }   # "/" and "%" need zero checks and int-preserving division, so they take the slow path
+
+
+def _arith_reason(e):
+    msg = str(e)
+    if "infinity" in msg or "NaN" in msg or "math domain" in msg:
+        return "argument out of range (infinite or not a number?)"
+    if "too large" in msg or "index-sized" in msg or "C ssize_t" in msg:
+        return "number too large"
+    return msg
 
 
 def _builtin_type_error(b, args, e):

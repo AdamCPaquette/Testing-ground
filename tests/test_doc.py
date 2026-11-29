@@ -7,7 +7,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from kiln.__main__ import main
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-MODULES = ["kiln/prelude.kn", "kiln/lib/json.kn", "kiln/lib/random.kn", "kiln/lib/prop.kn", "kiln/lib/draw.kn"]
+MODULES = ["kiln/builtins.kn", "kiln/prelude.kn", "kiln/lib/json.kn", "kiln/lib/random.kn", "kiln/lib/prop.kn", "kiln/lib/draw.kn"]
 
 SAMPLE = '''# sample: a module for testing kiln doc.
 #
