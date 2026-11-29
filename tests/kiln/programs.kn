@@ -1,0 +1,107 @@
+# Random Kiln programs, for checking Kiln against itself (turn 62).
+#
+# A program is a tree built with prop's `recursive`. `source` writes it out
+# as Kiln; `direct` evaluates the tree without going near the lexer, parser,
+# compiler or checker; `unused` says which bindings the checker should warn
+# about. tests/kiln/programs_test.kn runs programs through `eval` and compares
+# with `direct`; tests/test_check_programs.py checks `kiln check`'s verdict
+# on the same programs against `unused`.
+#
+# Every program is well-typed: expressions are numbers, comparisons appear
+# only in `if` tests, and the variables are x, y and z, which are always in
+# scope (they are `main`'s parameters), so a correct checker reports no
+# errors.
+
+let prop = import "prop"
+let %{either, ints, lists, map_gen, one_of, recursive, tuple, constant} = prop
+
+let VARS = ["x", "y", "z"]
+let node = fn(tag, fields) -> map_gen(tuple(fields), fn(parts) -> [tag, ...parts])
+let leaves = either([
+  map_gen(ints(-9, 9), fn(n) -> ["num", n]),
+  map_gen(one_of(VARS), fn(v) -> ["var", v]),
+])
+let branches = fn(e) -> either([
+  map_gen(tuple([one_of(["+", "-", "*"]), e, e]), fn(parts) -> parts),
+  node("if", [one_of(["<", "==", ">="]), e, e, e, e]),
+  node("let", [one_of(VARS), e, e]),        # { let v = e; body }, shadowing
+  node("call", [one_of(VARS), e, e]),       # (fn(v) -> body)(arg)
+  node("loop", [one_of(VARS), e]),          # sum of body for v in range(3)
+  node("match", [e, one_of(VARS), e, e]),   # 0, a guarded binding, or _
+  node("str", [e]),                         # len("{e}"): code inside interpolation
+  node("list", [lists(e)]),                 # sum([...])
+])
+
+# Programs: a tree and the three arguments to `main`.
+let programs = tuple([recursive(leaves, branches, 4), ints(-20, 20), ints(-20, 20), ints(-20, 20)])
+
+let _commas = fn(xs) -> join(map(xs, expr), ", ")
+
+# The tree as a Kiln expression.
+let expr = fn(t) -> match t {
+  ["num", n] -> if n < 0 { "({n})" } else { str(n) }
+  ["var", v] -> v
+  ["if", cmp, a, b, yes, no] -> "(if {expr(a)} {cmp} {expr(b)} \{ {expr(yes)} \} else \{ {expr(no)} \})"
+  ["let", v, value, body] -> "\{ let {v} = {expr(value)}; {expr(body)} \}"
+  ["call", v, body, arg] -> "(fn({v}) -> {expr(body)})({expr(arg)})"
+  ["loop", v, body] -> "\{ let acc = 0; for {v} in range(3) \{ acc = acc + {expr(body)} \}; acc \}"
+  ["match", e, v, pos, other] -> "(match {expr(e)} \{ 0 -> 0, {v} if {v} > 0 -> {expr(pos)}, _ -> {expr(other)} \})"
+  ["str", e] -> "len(\"\{{expr(e)}\}\")"
+  ["list", xs] -> "sum([{_commas(xs)}])"
+  [op, a, b] -> "({expr(a)} {op} {expr(b)})"
+}
+
+# A whole program: `main` and a call to it.
+#   let p = import "programs"
+#   p.source([["+", ["var", "x"], ["num", 1]], 1, 2, 3])   # -> "let main = fn(x, y, z) -> (x + 1)\nmain(1, 2, 3)\n"
+let source = fn([t, x, y, z]) -> "let main = fn(x, y, z) -> {expr(t)}\nmain({x}, {y}, {z})\n"
+
+# The value of the tree with the variables in `env`.
+let direct = fn(t, env) -> match t {
+  ["num", n] -> n
+  ["var", v] -> env[v]
+  ["if", cmp, a, b, yes, no] -> {
+    let [l, r] = [direct(a, env), direct(b, env)]
+    let holds = match cmp { "<" -> l < r, "==" -> l == r, ">=" -> l >= r }
+    direct(if holds { yes } else { no }, env)
+  }
+  ["let", v, value, body] -> direct(body, %{...env, [v]: direct(value, env)})
+  ["call", v, body, arg] -> direct(body, %{...env, [v]: direct(arg, env)})
+  ["loop", v, body] -> sum(map(range(3), fn(i) -> direct(body, %{...env, [v]: i})))
+  ["match", e, v, pos, other] -> {
+    let n = direct(e, env)
+    if n == 0 { 0 } else if n > 0 { direct(pos, %{...env, [v]: n}) } else { direct(other, env) }
+  }
+  ["str", e] -> len(str(direct(e, env)))
+  ["list", xs] -> sum(map(xs, fn(x) -> direct(x, env)))
+  [op, a, b] -> {
+    let [l, r] = [direct(a, env), direct(b, env)]
+    match op { "+" -> l + r, "-" -> l - r, "*" -> l * r }
+  }
+}
+
+# The run's value: what `main(x, y, z)` should return.
+let expected = fn([t, x, y, z]) -> direct(t, %{x, y, z})
+
+# Does `v` occur free in the tree?
+let uses = fn(t, v) -> match t {
+  ["num", _] -> false
+  ["var", w] -> w == v
+  ["let", w, value, body] -> uses(value, v) or (w != v and uses(body, v))
+  ["call", w, body, arg] -> uses(arg, v) or (w != v and uses(body, v))
+  ["loop", w, body] -> w != v and uses(body, v)
+  ["match", e, w, pos, other] -> uses(e, v) or (w != v and uses(pos, v)) or uses(other, v)
+  ["list", xs] -> any(xs, fn(x) -> uses(x, v))
+  [_, ...parts] -> any(parts, fn(p) -> type(p) == "list" and uses(p, v))
+}
+
+# The bindings `kiln check` should call unused, as "kind name" strings in
+# source order. Parameters are never reported, and a match binding is always
+# used by its guard.
+let unused = fn(t) -> match t {
+  ["num", _] | ["var", _] -> []
+  ["let", v, value, body] -> [...(if uses(body, v) { [] } else { ["variable {v}"] }), ...unused(value), ...unused(body)]
+  ["loop", v, body] -> [...(if uses(body, v) { [] } else { ["loop variable {v}"] }), ...unused(body)]
+  ["list", xs] -> flat_map(xs, unused)
+  [_, ...parts] -> flat_map(filter(parts, fn(p) -> type(p) == "list"), unused)
+}

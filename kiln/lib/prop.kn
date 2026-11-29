@@ -225,13 +225,19 @@ let maps = fn(kg, vg) -> map_gen(lists(tuple([kg, vg])), from_entries)
 
 # Nested values: `leaf` values, or `branch(g)`, a container of values from
 # `g`, up to `depth` levels deep. Each level is drawn at a quarter of the size,
-# so nesting doesn't multiply the work. A failing value shrinks to a leaf, to
-# one of its own sub-values (turn 60), or within its container.
+# so nesting doesn't multiply the work, but leaves are drawn at the full size
+# wherever they are, and a branch is likelier than a leaf the larger the size
+# (turn 62: before, half of all values were a single leaf, and leaves three
+# levels down were drawn at size 1, so `ints` there were only 0 or ±1).
+# A failing value shrinks to a leaf, to one of its own sub-values (turn 60),
+# or within its container.
 #   let trees = prop.recursive(prop.ints(0, 9), prop.lists, 3)
 #   prop.check(trees, fn(t) -> type(t) != "list" or len(t) < 2, %{}).input   # -> [0, 0]
 #   prop.check(trees, fn(t) -> not contains_text(str(t), "7"), %{}).input     # -> 7
 let recursive = fn(leaf, branch, depth) {
-  let g = either([leaf])
+  let full = %{size: 1}                    # the size the whole value is drawn at
+  let leaves = %{...leaf, draw: fn(r, _size) -> leaf.draw(r, full.size)}
+  let g = either([leaves])
   for _level in range(depth) {
     let inner = g
     # The branch's sub-values are boxed, so shrinking can find them in the
@@ -242,14 +248,23 @@ let recursive = fn(leaf, branch, depth) {
       shrink: fn(box) -> map(inner.shrink(box._sub), fn(raw) -> %{_sub: raw}),
       view: fn(box) -> inner.view(box._sub),
     }
-    let level = either([leaf, sized(branch(boxed), fn(size) -> floor(size / 4))])
-    g = %{...level, shrink: fn(raw) {
-      let smaller = level.shrink(raw)
-      if raw[0] == 0 { return smaller }
-      [...take(smaller, 1), ..._subs(raw[1]), ...drop(smaller, 1)]   # a leaf first, then the sub-values
-    }}
+    let branches = sized(branch(boxed), fn(size) -> floor(min([size, 100]) / 4))   # sizes past 100 (sample) are 100
+    let level = either([leaves, branches])
+    g = %{...level,
+      # A leaf with chance 1 / (size + 1): always a branch near the top of a
+      # big value, and an even chance at size 1.
+      draw: fn(r, size) -> if random.int(r, 0, size) == 0 { [0, leaves.draw(r, size)] } else { [1, branches.draw(r, size)] },
+      shrink: fn(raw) {
+        let smaller = level.shrink(raw)
+        if raw[0] == 0 { return smaller }
+        [...take(smaller, 1), ..._subs(raw[1]), ...drop(smaller, 1)]   # a leaf first, then the sub-values
+      },
+    }
   }
-  g
+  %{...g, draw: fn(r, size) {
+    full.size = size
+    g.draw(r, size)
+  }}
 }
 
 # The boxed sub-values in a branch's raw value (not inside them).

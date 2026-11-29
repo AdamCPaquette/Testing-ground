@@ -952,8 +952,12 @@ all(prop.sample(prop.maps(prop.strings(), prop.bools), 5), fn(m) -> type(m) == "
 
 Nested values: `leaf` values, or `branch(g)`, a container of values from
 `g`, up to `depth` levels deep. Each level is drawn at a quarter of the size,
-so nesting doesn't multiply the work. A failing value shrinks to a leaf, to
-one of its own sub-values (turn 60), or within its container.
+so nesting doesn't multiply the work, but leaves are drawn at the full size
+wherever they are, and a branch is likelier than a leaf the larger the size
+(turn 62: before, half of all values were a single leaf, and leaves three
+levels down were drawn at size 1, so `ints` there were only 0 or ±1).
+A failing value shrinks to a leaf, to one of its own sub-values (turn 60),
+or within its container.
 ```kiln
 let trees = prop.recursive(prop.ints(0, 9), prop.lists, 3)
 prop.check(trees, fn(t) -> type(t) != "list" or len(t) < 2, %{}).input   # -> [0, 0]

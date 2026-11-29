@@ -821,7 +821,8 @@ property failed after 28 tests (seed 1)
   turn 58 `either([g, ...])` (one of several generators, shrinking toward the
   first), `maps(kg, vg)`, `sized(g, f)` and `recursive(leaf, branch, depth)`
   for nested values such as JSON documents
-  and programs. A failing nested value shrinks to a leaf, to one of its own
+  and programs. Big values are mostly branches, and leaves get the full
+  size at any depth (turn 62). A failing nested value shrinks to a leaf, to one of its own
   sub-values (hoisted out of its container), or within its container. Everything
   built from them, including `map_gen` and `such_that`, shrinks. Lists of
   `ints` also shrink by **trading** between two elements: merging them, or
@@ -895,7 +896,18 @@ That "later" can come too soon. In `let f = fn() -> b; f(); let b = 1`, f's
 body may mention `b`, but `f()` runs it before `b` exists. The checker follows
 calls through named functions and reports `f() is called before 'b' is
 defined: its body uses 'b' on line 1`. If an outer `b` exists in the
-meantime, the call is fine.
+meantime, the call is fine. Since turn 62 a function literal called on the
+spot, `(fn() -> b)()`, is judged the same way, since it runs now. Its argument
+count is checked too, and in `let z = (fn() -> z)()` the body reads the outer
+`z`, so an otherwise unread new `z` is reported unused.
+
+`tests/test_check_programs.py` runs `kiln check` on 300 random well-typed
+programs from `tests/kiln/programs.kn`. They use nested `let`s that shadow,
+lambdas called on the spot, `for`, guarded `match`, interpolation and lists.
+No errors are allowed, and the unused-binding warnings must be exactly the
+ones the program tree implies. It found the immediately-called case above.
+`tests/kiln/programs_test.kn` runs the same kind of program with `eval` and
+compares the result with a direct evaluator of the tree.
 
 A test makes sure the checker is right about names:
 `tests/test_check_agrees.py` generates scope-heavy programs where every line

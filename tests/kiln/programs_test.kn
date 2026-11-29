@@ -1,0 +1,37 @@
+# Random Kiln programs (tests/kiln/programs.kn) run by Kiln and by a direct
+# evaluator of their trees; they must agree (turn 62).
+let p = import "programs"
+let prop = import "prop"
+
+let run = fn(program) -> eval(context(), p.source(program))
+
+test("a hand-written program", fn() {
+  let t = ["let", "x", ["+", ["var", "x"], ["num", 1]], ["loop", "y", ["*", ["var", "x"], ["var", "y"]]]]
+  assert_eq(p.source([t, 4, 0, 0]),
+    "let main = fn(x, y, z) -> \{ let x = (x + 1); \{ let acc = 0; for y in range(3) \{ acc = acc + (x * y) \}; acc \} \}\nmain(4, 0, 0)\n")
+  assert_eq(run([t, 4, 0, 0]), 15)
+  assert_eq(p.expected([t, 4, 0, 0]), 15)
+  assert_eq(p.unused(t), [])
+  assert_eq(p.unused(["let", "z", ["num", 1], ["loop", "x", ["num", 2]]]), ["variable z", "loop variable x"])
+})
+
+test("every kind of node, written out and evaluated", fn() {
+  let m = ["match", ["var", "x"], "y", ["var", "y"], ["num", -1]]
+  let cases = [
+    [["if", "<", ["var", "x"], ["num", 0], ["num", 1], ["num", 2]], 2],
+    [["call", "z", ["*", ["var", "z"], ["var", "z"]], ["num", -3]], 9],
+    [m, 5],
+    [["str", ["num", -120]], 4],
+    [["list", [["var", "x"], ["var", "x"], ["num", 1]]], 11],
+    [["list", []], 0],
+  ]
+  for [t, want] in cases {
+    assert_eq(run([t, 5, 0, 0]), want, p.source([t, 5, 0, 0]))
+    assert_eq(p.expected([t, 5, 0, 0]), want)
+  }
+})
+
+test("random programs: Kiln agrees with the direct evaluator", fn() ->
+  prop.forall_with(%{runs: 200}, p.programs, fn(program) {
+    assert_eq(run(program), p.expected(program), p.source(program))
+  }))

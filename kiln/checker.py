@@ -525,6 +525,18 @@ class Checker:
     def visit_Call(self, n, scope):
         self.callee = n.callee
         self.visit(n.callee, scope)
+        if isinstance(n.callee, A.FnLit):
+            # Turn 62: `(fn(v) -> body)(arg)` runs its body now, not later, so
+            # it is judged like a call of a named function at this point: a
+            # name defined further down isn't there yet, and `let z = (fn() ->
+            # z)()` reads the outer z, leaving the new one unused. Random
+            # programs (tests/test_check_programs.py) found this: such a z
+            # used to count as read. The arguments are checked too.
+            decl = Decl("fn", "let", n.line, arity=(len(n.callee.params),) * 2, used=True, fn=self.last_fn)
+            self.visit_all(n.args, scope)
+            self.calls.append((decl, len(n.args), n.line))
+            self.too_early(decl, scope, n.line)
+            return
         self.visit_all(n.args, scope)
         self.note_call(n.callee, len(n.args), n.line, scope)
 
