@@ -150,7 +150,21 @@ class TestStringifyAgreesWithPython(unittest.TestCase):
         # Kiln writes 😀 as it is; Python (ensure_ascii) as a surrogate pair.
         self.assertEqual(K["stringify"]("😀"), '"😀"')
         self.assertEqual(K["parse"](json.dumps("😀")), "😀")
-        self.assertEqual(K["stringify"]("\x08\x7f"), '"\\u0008\x7f"')
+        self.assertEqual(K["stringify"]("\x08\x0c\x01\x7f\u2028"), '"\\b\\f\\u0001\x7f\u2028"')
+
+    def test_kiln_writes_what_python_writes_byte_for_byte(self):
+        # Turn 59: with ensure_ascii off, Python and Kiln agree on every
+        # escape, every number and every space, compact and indented.
+        rng = random.Random(59)
+        for _ in range(300):
+            v = random_value(rng)
+            with self.subTest(v=v):
+                self.assertEqual(K["stringify"](v), json.dumps(v, ensure_ascii=False, separators=(",", ":")))
+                self.assertEqual(K["pretty"](v), json.dumps(v, ensure_ascii=False, indent=2))
+        for v in ["\b\f\n\r\t\"\\/", "".join(map(chr, range(32))), [], {}, [[]], {"": {}}, -0.0, 1e-7, 2 ** 70]:
+            with self.subTest(v=v):
+                self.assertEqual(K["stringify"](v), json.dumps(v, ensure_ascii=False, separators=(",", ":")))
+                self.assertEqual(K["pretty"](v), json.dumps(v, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

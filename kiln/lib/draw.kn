@@ -72,6 +72,7 @@ let buckets = fn(xs, bins) {
 }
 
 # A histogram: buckets, drawn as bars labelled with each bucket's range.
+#   draw.histogram([1, 2, 2, 3, 3, 3], 3, 6)    # -> "1.0..1.67  │██ 1\n1.67..2.33 │████ 2\n2.33..3.0  │██████ 3"
 let histogram = fn(xs, bins, width) {
   let bs = buckets(xs, bins)
   bars(map(bs, fn([lo, hi, n]) -> ["{_num(lo)}..{_num(hi)}", n]), width)
@@ -105,6 +106,8 @@ let dot = fn(c, x, y) {
 }
 
 # True if the pixel at (`x`, `y`) is on.
+#   let c = draw.dot(draw.canvas(2, 1), 1, 2)
+#   [draw.is_set(c, 1, 2), draw.is_set(c, 0, 0), draw.is_set(c, -1, 0)]    # -> [true, false, false]
 let is_set = fn(c, x, y) {
   if x < 0 or y < 0 or x >= c.width or y >= c.height { return false }
   (c.cells[(y // 4) * c.cols + x // 2] // _BITS[x % 2][y % 4]) % 2 == 1
@@ -133,6 +136,7 @@ let line = fn(c, x0, y0, x1, y1) {
 }
 
 # Connect a list of [x, y] points with lines.
+#   draw.render(draw.path(draw.canvas(2, 1), [[0, 0], [3, 0], [3, 3]]))    # -> "⠉⢹"
 let path = fn(c, points) {
   for [i, [x, y]] in enumerate(points) {
     if i == 0 { dot(c, x, y) } else {
@@ -144,6 +148,7 @@ let path = fn(c, points) {
 }
 
 # A circle outline around (cx, cy), by stepping round it.
+#   draw.render(draw.circle(draw.canvas(3, 2), 2.5, 3.5, 2))    # -> "⢠⠤⢄\n⠘⠢⠊"
 let circle = fn(c, cx, cy, r) {
   let steps = max([8, floor(tau * r)])
   path(c, map(range(steps + 1), fn(i) -> [cx + r * cos(tau * i / steps), cy + r * sin(tau * i / steps)]))
@@ -181,6 +186,8 @@ let bitmap = fn(grid) {
 
 # Plot functions of x over [x0, x1] on a cols x rows character chart, with the
 # y range chosen to fit and labelled on the left. `fs` is a list of functions.
+#   draw.plot([fn(x) -> x * x], -1, 1, 8, 3)    # -> "  1 ┤⢣⠀⠀⠀⠀⠀⠀⡜\n    ┤⠀⢣⠀⠀⠀⠀⡰⠁\n0.0 ┤⠀⠀⠣⣀⣀⠔⠁⠀\n    └────────\n     -1     1"
+#   draw.plot([fn(x) -> x], 1, 1, 4, 2)          # -> error: need x0 < x1, got 1 and 1
 let plot = fn(fs, x0, x1, cols, rows) {
   if x1 <= x0 { error("draw.plot: need x0 < x1, got {x0} and {x1}") }
   let c = canvas(cols, rows)
@@ -211,6 +218,8 @@ let plot = fn(fs, x0, x1, cols, rows) {
 }
 
 # A scatter plot of [x, y] points, with the ranges chosen to fit.
+#   draw.scatter([[0, 0], [1, 1], [2, 0]], 2, 1)    # -> "⡀⢁"
+#   draw.scatter([], 2, 1)                          # -> "⠀⠀"
 let scatter = fn(points, cols, rows) {
   let c = canvas(cols, rows)
   if len(points) == 0 { return render(c) }
@@ -356,6 +365,7 @@ let _merge = fn(a, b) {
 # replaces `old`, as with `put`; a blank or a letter under a line is replaced.
 #   draw.joint("│", "─")                      # -> "┼"
 #   draw.joint("║", "╶")                      # -> "╟"
+#   [draw.joint("a", "─"), draw.joint("─", "x")]    # -> ["─", "x"]
 let joint = fn(old, new) -> match arms(new) {
   nil -> new
   b -> _merge(arms(old) or _NONE, b)
@@ -385,6 +395,7 @@ let _weight = fn(style) -> _WEIGHTS[style] or error("draw.link: unknown weight {
 # column, merged into what it crosses. Its ends only reach inward, so a link
 # that stops on a box edge makes a tee, and two links that meet make a corner.
 #   draw.show(draw.link(draw.sheet(4, 1), 0, 0, 3, 0, "heavy"))   # -> "╺━━╸"
+#   draw.link(draw.sheet(4, 4), 0, 0, 2, 2, "light")   # -> error: is neither horizontal nor vertical
 let link = fn(s, x0, y0, x1, y1, style) {
   let w = _weight(style)
   if y0 == y1 {
@@ -409,6 +420,8 @@ let link = fn(s, x0, y0, x1, y1, style) {
 # one box edge to another makes a tee at each end). Points in line make a
 # straight link. Returns the corner, [x, y].
 #   draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "h")   # -> [3, 0]
+#   draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "d")   # -> error: `first` must be "h" or "v"
+#   draw.route(draw.sheet(4, 4), 0, 1, 3, 1, "light", "v")   # -> [0, 1]
 let route = fn(s, x0, y0, x1, y1, style, first) {
   let corner = match first {
     "h" -> [x1, y0]
@@ -632,6 +645,15 @@ let tag = fn(s, x, y, w, h, name) {
 # units.
 #   contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
 #   contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
+# Block elements are filled rectangles, dashed lines are dashed strokes, and a
+# double line is two strokes (a crossing joins all four pairs). A `here` tag
+# tints the area under it.
+#   contains_text(draw.svg(draw.sheet_of("▄ ▌")), "<path class=\"bk\"")   # -> true
+#   contains_text(draw.svg(draw.sheet_of("┄╎")), "stroke-dasharray")       # -> true
+#   contains_text(draw.svg(draw.sheet_of("═╬═")), "M13 8L13 0M17 8L17 0")   # -> true
+#   let t = draw.sheet_of("ab")
+#   draw.tag(t, 0, 0, 2, 1, "here")
+#   contains_text(draw.svg(t), "<rect class=\"tint\"")                  # -> true
 let svg = fn(s) {
   join([_svg_open(s.cols, s.rows), _svg_style(len(s.tags or %{}) > 0, ""), ..._svg_body(s), "</svg>"], "\n") + "\n"
 }

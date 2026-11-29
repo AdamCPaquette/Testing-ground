@@ -102,5 +102,22 @@ class TestCoverage(unittest.TestCase):
         # The engine keeps one defensive arm no caller reaches (`_list_names([])`, line 117).
         self.assertTrue(rows["examples/adventure/engine.kn"].endswith("missed: 117"), rows["examples/adventure/engine.kn"])
 
+    def test_missed_lists_every_line(self):
+        # Turn 59: the report cuts a long list of missed lines short at 60
+        # characters; --missed (or width=None) prints all of them.
+        rows = [("m.kn", list(range(1, 200, 2)), set())]
+        cut = table(rows)[1]
+        self.assertTrue(cut.endswith(", ..."), cut)
+        full = table(rows, None)[1]
+        self.assertTrue(full.endswith("missed: " + ranges(list(range(1, 200, 2)))), full)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "m.kn"), "w") as f:
+                f.write(MODULE)
+            with open(os.path.join(d, "m_test.kn"), "w") as f:
+                f.write(TEST)
+            lines = []
+            self.assertEqual(run_tests(["--coverage", "--missed", d], out=lines.append), 0)
+        self.assertTrue(any("m.kn" in l and "missed: 6, 11" in l for l in lines), lines)
+
     def test_empty_table(self):
         self.assertEqual(table([]), ["coverage: no Kiln code outside the test files ran"])

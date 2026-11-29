@@ -9,7 +9,13 @@
 # Bad input raises an error naming the offset, e.g. "json: expected ':' at 7".
 
 let _HEX = "0123456789abcdef"
-let _ESCAPES = %{["\""]: "\\\"", ["\\"]: "\\\\", ["\n"]: "\\n", ["\t"]: "\\t", ["\r"]: "\\r"}
+# The short escapes JSON has. With them, `stringify` writes exactly what
+# Python's json.dumps(v, ensure_ascii=False, separators=(",", ":")) does
+# (turn 59; \b and \f used to come out as \u0008 and \u000c), and `pretty`
+# what json.dumps(v, ensure_ascii=False, indent=2) does.
+# tests/test_json_conformance.py checks both, byte for byte.
+let _ESCAPES = %{["\""]: "\\\"", ["\\"]: "\\\\", ["\n"]: "\\n", ["\t"]: "\\t", ["\r"]: "\\r",
+                 [chr(8)]: "\\b", [chr(12)]: "\\f"}
 
 let _hex4 = fn(n) {
   let out = ""
@@ -66,6 +72,7 @@ let _write = fn(v, indent, depth) {
 #   json.stringify([true, nil, 1.5, "hi"])    # -> "[true,null,1.5,\"hi\"]"
 #   json.stringify("say \"hi\"\n")            # -> "\"say \\\"hi\\\"\\n\""
 #   json.stringify(chr(1) + "é")               # -> "\"\\u0001é\""
+#   json.stringify(chr(8) + chr(12))           # -> "\"\\b\\f\""
 #   json.stringify(%{[1]: [], [2]: %{}})       # -> "\{\"1\":[],\"2\":\{\}\}"
 #   json.stringify(%{[true]: 0})              # -> error: object keys must be strings or numbers, got bool
 #   json.stringify([len])                     # -> error: cannot encode a fn

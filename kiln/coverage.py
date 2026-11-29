@@ -147,7 +147,7 @@ def table(rows, width=60):
         total, hit = total + len(lines), hit + len(covered)
         pct = 100 * len(covered) // len(lines) if lines else 100
         missed = ranges([n for n in lines if n not in covered])
-        if len(missed) > width:
+        if width is not None and len(missed) > width:
             missed = missed[:width].rsplit(",", 1)[0] + ", ..."
         out.append(f"  {_display(f).ljust(name_w)}  {len(covered):>5}/{len(lines):<5} {pct:>3}%"
                    + (f"   missed: {missed}" if missed else ""))

@@ -681,6 +681,7 @@ escaped; everything else (é, ☃) is written as it is.
 json.stringify([true, nil, 1.5, "hi"])    # -> "[true,null,1.5,\"hi\"]"
 json.stringify("say \"hi\"\n")            # -> "\"say \\\"hi\\\"\\n\""
 json.stringify(chr(1) + "é")               # -> "\"\\u0001é\""
+json.stringify(chr(8) + chr(12))           # -> "\"\\b\\f\""
 json.stringify(%{[1]: [], [2]: %{}})       # -> "\{\"1\":[],\"2\":\{\}\}"
 json.stringify(%{[true]: 0})              # -> error: object keys must be strings or numbers, got bool
 json.stringify([len])                     # -> error: cannot encode a fn
@@ -1033,6 +1034,9 @@ draw.buckets([1, 2, 2, 9], 2)             # -> [[1, 5.0, 3], [5.0, 9, 1]]
 #### `draw.histogram(xs, bins, width)`
 
 A histogram: buckets, drawn as bars labelled with each bucket's range.
+```kiln
+draw.histogram([1, 2, 2, 3, 3, 3], 3, 6)    # -> "1.0..1.67  │██ 1\n1.67..2.33 │████ 2\n2.33..3.0  │██████ 3"
+```
 
 ### The braille canvas
 
@@ -1055,6 +1059,10 @@ draw.render(draw.dot(draw.canvas(1, 1), 0, 0))   # -> "⠁"
 #### `draw.is_set(c, x, y)`
 
 True if the pixel at (`x`, `y`) is on.
+```kiln
+let c = draw.dot(draw.canvas(2, 1), 1, 2)
+[draw.is_set(c, 1, 2), draw.is_set(c, 0, 0), draw.is_set(c, -1, 0)]    # -> [true, false, false]
+```
 
 #### `draw.line(c, x0, y0, x1, y1)`
 
@@ -1066,10 +1074,16 @@ draw.render(draw.line(draw.canvas(2, 1), 0, 0, 3, 0))   # -> "⠉⠉"
 #### `draw.path(c, points)`
 
 Connect a list of [x, y] points with lines.
+```kiln
+draw.render(draw.path(draw.canvas(2, 1), [[0, 0], [3, 0], [3, 3]]))    # -> "⠉⢹"
+```
 
 #### `draw.circle(c, cx, cy, r)`
 
 A circle outline around (cx, cy), by stepping round it.
+```kiln
+draw.render(draw.circle(draw.canvas(3, 2), 2.5, 3.5, 2))    # -> "⢠⠤⢄\n⠘⠢⠊"
+```
 
 #### `draw.render(c)`
 
@@ -1092,10 +1106,18 @@ draw.bitmap(["##", "##", "##", "##"])     # -> "⣿"
 
 Plot functions of x over [x0, x1] on a cols x rows character chart, with the
 y range chosen to fit and labelled on the left. `fs` is a list of functions.
+```kiln
+draw.plot([fn(x) -> x * x], -1, 1, 8, 3)    # -> "  1 ┤⢣⠀⠀⠀⠀⠀⠀⡜\n    ┤⠀⢣⠀⠀⠀⠀⡰⠁\n0.0 ┤⠀⠀⠣⣀⣀⠔⠁⠀\n    └────────\n     -1     1"
+draw.plot([fn(x) -> x], 1, 1, 4, 2)          # -> error: need x0 < x1, got 1 and 1
+```
 
 #### `draw.scatter(points, cols, rows)`
 
 A scatter plot of [x, y] points, with the ranges chosen to fit.
+```kiln
+draw.scatter([[0, 0], [1, 1], [2, 0]], 2, 1)    # -> "⡀⢁"
+draw.scatter([], 2, 1)                          # -> "⠀⠀"
+```
 
 ### Text sheets
 
@@ -1163,6 +1185,7 @@ replaces `old`, as with `put`; a blank or a letter under a line is replaced.
 ```kiln
 draw.joint("│", "─")                      # -> "┼"
 draw.joint("║", "╶")                      # -> "╟"
+[draw.joint("a", "─"), draw.joint("─", "x")]    # -> ["─", "x"]
 ```
 
 #### `draw.join_at(s, x, y, ch)`
@@ -1179,6 +1202,7 @@ column, merged into what it crosses. Its ends only reach inward, so a link
 that stops on a box edge makes a tee, and two links that meet make a corner.
 ```kiln
 draw.show(draw.link(draw.sheet(4, 1), 0, 0, 3, 0, "heavy"))   # -> "╺━━╸"
+draw.link(draw.sheet(4, 4), 0, 0, 2, 2, "light")   # -> error: is neither horizontal nor vertical
 ```
 
 #### `draw.route(s, x0, y0, x1, y1, style, first)`
@@ -1190,6 +1214,8 @@ one box edge to another makes a tee at each end). Points in line make a
 straight link. Returns the corner, [x, y].
 ```kiln
 draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "h")   # -> [3, 0]
+draw.route(draw.sheet(4, 4), 0, 0, 3, 3, "light", "d")   # -> error: `first` must be "h" or "v"
+draw.route(draw.sheet(4, 4), 0, 1, 3, 1, "light", "v")   # -> [0, 1]
 ```
 
 ### Routing around things
@@ -1289,6 +1315,17 @@ units.
 ```kiln
 contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
 contains_text(draw.svg(draw.sheet_of("⠁")), "<text")     # -> false
+```
+Block elements are filled rectangles, dashed lines are dashed strokes, and a
+double line is two strokes (a crossing joins all four pairs). A `here` tag
+tints the area under it.
+```kiln
+contains_text(draw.svg(draw.sheet_of("▄ ▌")), "<path class=\"bk\"")   # -> true
+contains_text(draw.svg(draw.sheet_of("┄╎")), "stroke-dasharray")       # -> true
+contains_text(draw.svg(draw.sheet_of("═╬═")), "M13 8L13 0M17 8L17 0")   # -> true
+let t = draw.sheet_of("ab")
+draw.tag(t, 0, 0, 2, 1, "here")
+contains_text(draw.svg(t), "<rect class=\"tint\"")                  # -> true
 ```
 
 #### `draw.animate(frames, ms)`

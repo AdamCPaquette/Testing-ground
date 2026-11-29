@@ -766,11 +766,17 @@ examples are reported as one test, `doc examples (N)`, with the same
 messages as `kiln doc --test`.
 
 - With `--coverage`, the examples count too. On their own, they cover the
-  prelude and the builtins completely, `random` 94%, `draw` 84%, `prop`
-  83%, and `json` 100% since turn 57 (`python -m kiln test --doc --coverage
-  kiln`). Writing json's examples found a bug: `\ud83d\ude00`, the JSON
-  for a character beyond U+FFFF, was read as two broken characters. It
-  is now one, and a lone half is an error.
+  prelude, the builtins, `json` (since turn 57) and `draw` (since turn 59)
+  completely, `random` 94% and `prop` 86% (`python -m kiln test --doc
+  --coverage kiln`; add `--missed` to list every missed line rather than
+  the first 60 characters' worth). Writing json's examples found a bug:
+  `\ud83d\ude00`, the JSON for a character beyond U+FFFF, was read as two
+  broken characters. It is now one, and a lone half is an error.
+- `json.stringify` writes exactly what Python's `json.dumps(v,
+  ensure_ascii=False, separators=(",", ":"))` does, and `pretty` what
+  `indent=2` does, byte for byte (turn 59: `\b` and `\f` had come out as
+  `\u0008` and `\u000c`). tests/test_json_conformance.py checks 300
+  random values both ways.
 - The examples run from the test runner itself, not through
   `kiln/doc.kn`, so the doc tool's own use of the prelude doesn't count as
   coverage. A test checks that the two runners count and pass the same

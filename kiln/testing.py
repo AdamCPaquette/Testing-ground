@@ -13,6 +13,9 @@ test prints is shown only if it fails.
 `--coverage` also reports which statement lines of the code under test (every
 Kiln file that ran, except the test files) the tests reached (kiln/coverage.py).
 
+`--missed` (turn 59), with `--coverage`, lists every missed line instead of
+cutting the list short at 60 characters.
+
 `--doc` (turn 56) also runs the examples in doc comments, as `kiln doc --test`
 does, for every other `.kn` file under the paths that has any (default: the
 whole tree, `.`). Each module's examples are reported as one test, and with
@@ -198,10 +201,11 @@ def run_file(path):
 def main(paths, out=print):
     if "--coverage" in paths:
         from .coverage import Coverage, table
+        width = None if "--missed" in paths else 60
         with Coverage() as cov:
-            status = main([p for p in paths if p != "--coverage"], out)
+            status = main([p for p in paths if p not in ("--coverage", "--missed")], out)
         out("")
-        for line in table(cov.report(include=lambda f: not f.endswith("_test.kn"))):
+        for line in table(cov.report(include=lambda f: not f.endswith("_test.kn")), width):
             out(line)
         return status
     doc = "--doc" in paths
