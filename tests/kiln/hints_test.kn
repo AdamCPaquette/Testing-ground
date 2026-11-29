@@ -201,12 +201,16 @@ test("hint says plainly when the game can't be won, and lost agrees with the bot
   h.flags.tide_out = false
   assert_eq(engine.lost(h), nil)
   assert(engine.hint_commands(h) != nil)
-  # The real tide, at move 25, with the oil left behind.
+  # The real tide, at move 25, with the oil left behind. From the beach the
+  # boathouse is two moves away, so the game is lost a move before the tide
+  # turns (turn 48; tests/kiln/solve_test.kn proves both sides).
   let k = engine.new_game(GAMES[1])
-  for _ in range(24) { engine.step(k, "wait") }
+  for _ in range(23) { engine.step(k, "wait") }
   assert_eq(engine.lost(k), nil)
   engine.step(k, "wait")
-  assert(engine.lost(k) != nil)
+  assert_eq(engine.lost(k), "The oil is shut in the boathouse, and the tide will turn before you can get there.")
+  engine.step(k, "wait")
+  assert(contains_text(engine.lost(k), "the tide has closed the cave"))
   assert_eq(engine.lost(engine.new_game(GAMES[0])), nil)   # a world with no `lost`
 })
 

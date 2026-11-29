@@ -1,0 +1,95 @@
+# solve: the shortest way to a game's best ending, by breadth-first search
+# over game states (turn 48). Written in Kiln on the engine's own snapshot
+# and restore.
+#
+#   python -m kiln examples/adventure/main.kn lighthouse --solve
+#
+# A world names its best ending with `best`, text its winning reply contains
+# (the Keeper's Light: "the ship is safe"). The search tries every command in
+# `vocabulary(world)` from every state, so it can prove a game lost as well as
+# find a win: if no state it can reach wins, none does, as far as those
+# commands go.
+#
+# Two states that differ only in the move count are the same place, and the
+# earlier one is at least as good: any command the game refuses still spends a
+# move, so a player can always waste time but never get it back. So the search
+# keeps the first (fewest moves) of each state, and that makes it small. It
+# also ignores what `visited` and the world's `state` hold (the map's memory,
+# and Ash the cat): they change what you read, not what you can do.
+
+let engine = import "engine"
+
+# The commands to search with: everything the hints type on a straight run,
+# every exit by its name, and taking and dropping everything carryable.
+#   let telegraph = import "telegraph"
+#   contains(solve.vocabulary(telegraph.world), "feed pigeon")   # -> true
+let vocabulary = fn(world) {
+  let words = []
+  let g = engine.new_game(world)
+  while not g.over {
+    let plan = engine.hint_commands(g)
+    if plan == nil { break }
+    for c in plan { push(words, c) }
+    for c in plan { engine.step(g, c) }
+  }
+  for [_id, r] in entries(world.rooms) { for way in keys(r.exits) { push(words, way) } }
+  for [_id, it] in entries(world.items) {
+    if it.fixed == nil {
+      push(words, "take {it.words[0]}")
+      push(words, "drop {it.words[0]}")
+    }
+  }
+  sort(uniq(words))
+}
+
+# What makes two states the same, for the search. Lists are sorted, so the
+# order things were dropped in doesn't count.
+let _by_key = fn(m) -> sort_by(entries(m), fn(e) -> e[0])
+let _key = fn(g) -> repr([g.room, sort(g.inventory), map(_by_key(g.items), fn([k, xs]) -> [k, sort(xs)]), _by_key(g.flags)])
+
+# A copy of a game for the search: everything a command can change is copied,
+# and there's no undo history (so `step` doesn't snapshot every move).
+let _deep = fn(v) -> match type(v) {
+  "list" -> map(v, _deep)
+  "map" -> map_values(v, _deep)
+  _ -> v
+}
+let _clone = fn(g) -> %{...g, visited: [...g.visited], inventory: [...g.inventory],
+                        items: map_values(g.items, fn(xs) -> [...xs]), flags: %{...g.flags},
+                        state: _deep(g.state), history: nil}
+
+# The fewest commands from game `g` (which is left as it was) to the world's
+# best ending: %{path: [command], states}, or %{path: nil, states} if no
+# command sequence wins. `states` is how many distinct states were seen.
+#   let lighthouse = import "lighthouse"
+#   let g = (import "engine").new_game(lighthouse.world)
+#   len(solve.solve(g).path)              # -> 12
+#   g.moves                               # -> 0
+let solve = fn(g) {
+  let world = g.world
+  if world.best == nil { error("solve: {world.title} has no `best` ending to aim for") }
+  if g.over { return %{path: nil, states: 0} }
+  let words = vocabulary(world)
+  let seen = %{}
+  seen[_key(g)] = true
+  let queue = [[_clone(g), []]]
+  let i = 0
+  while i < len(queue) {
+    let [state, path] = queue[i]
+    i = i + 1
+    for c in words {
+      let h = _clone(state)
+      let reply = engine.step(h, c)
+      if h.over {
+        if contains_text(reply, world.best) { return %{path: [...path, c], states: len(seen)} }
+        continue
+      }
+      let k = _key(h)
+      if not has(seen, k) {
+        seen[k] = true
+        push(queue, [h, [...path, c]])
+      }
+    }
+  }
+  %{path: nil, states: len(seen)}
+}

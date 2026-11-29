@@ -1,0 +1,134 @@
+# The solver (turn 48): breadth-first search over game states for the
+# shortest way to a world's best ending, and the proof that `lost` is right.
+let engine = import "../../examples/adventure/engine"
+let solve = import "../../examples/adventure/solve"
+let lighthouse = (import "../../examples/adventure/lighthouse").world
+let telegraph = (import "../../examples/adventure/telegraph").world
+
+let play = fn(world, commands) {
+  let g = engine.new_game(world)
+  let replies = map(commands, fn(c) -> engine.step(g, c))
+  [g, replies]
+}
+
+test("the Keeper's Light in 12 moves, 4 fewer than the hints take", fn() {
+  let %{path, states} = solve.solve(engine.new_game(lighthouse))
+  assert_eq(len(path), 12)
+  assert(states > 100, states)
+  # The path really wins, and it is the best ending.
+  let [g, replies] = play(lighthouse, path)
+  assert(g.over)
+  assert(contains_text(replies[-1], lighthouse.best), replies[-1])
+})
+
+test("the search leaves the game it was given untouched", fn() {
+  let [g, _r] = play(lighthouse, ["n", "e", "take tinderbox"])
+  let before = engine.snapshot(g)
+  let history = len(g.history)
+  let %{path} = solve.solve(g)
+  assert_eq(engine.snapshot(g), before)
+  assert_eq(len(g.history), history)
+  # From the cottage with the tinderbox, the shortest win goes for the oil
+  # by the back steps and the jetty.
+  assert_eq(slice(path, 0, 2), ["south", "west"])
+})
+
+test("lost states have no win at all, and the solver proves it", fn() {
+  # Tide in, door barred, oil in the boathouse, you on the beach.
+  let [g, _r] = play(lighthouse, ["n", "e", "take tinderbox"])
+  g.flags.tide_out = false
+  assert(engine.lost(g) != nil)
+  assert_eq(solve.solve(g).path, nil)
+  # The same, but standing in the boathouse: not lost, and the solver wins.
+  let [h, _r2] = play(lighthouse, ["d", "e"])
+  h.flags.tide_out = false
+  assert_eq(engine.lost(h), nil)
+  assert(solve.solve(h).path != nil)
+})
+
+test("from late in a game, the shortest finish", fn() {
+  # The Snowbound Wire with everything gathered and the hatch open: four
+  # more moves, as the hints say.
+  let [g, _r] = play(telegraph, ["take telegram", "n", "take capsule", "put telegram in capsule", "s", "d", "take corn",
+                                 "e", "take crowbar", "w", "u", "n", "open hatch with crowbar"])
+  assert_eq(solve.solve(g).path, ["ladder", "feed pigeon", "tie capsule to pigeon", "release pigeon"])
+  # A finished game has nothing left to find.
+  let [over, _r3] = play(telegraph, ["e", "e"])
+  assert(over.over)
+  assert_eq(solve.solve(over), %{path: nil, states: 0})
+})
+
+test("worlds with their own state (Ash and her random walk) copy safely", fn() {
+  let firing = (import "../../examples/adventure/game").world
+  let [g, _r] = play(firing, ["take lamp", "e", "take matches", "light lamp", "w", "d", "take clay", "u",
+                              "use clay on wheel", "e", "dip pot in glaze", "w", "examine wheel", "take key",
+                              "n", "open shed", "n", "put pot in kiln"])
+  let before = engine.snapshot(g)
+  assert_eq(solve.solve(g).path, ["light kiln"])
+  assert_eq(engine.snapshot(g), before)       # the cat and her generator are untouched
+  # State holding lists is copied too, not shared between searched states.
+  let logged = %{...lighthouse, state: fn() -> %{log: [["beach"]]},
+                 tick: fn(h) { push(h.state.log[0], h.room); nil }}
+  let l = engine.new_game(logged)
+  assert_eq(len(solve.solve(l).path), 12)
+  assert_eq(l.state.log, [["beach"]])
+})
+
+test("a world needs a best ending to aim for", fn() {
+  let r = try(solve.solve, engine.new_game(%{...lighthouse, best: nil}))
+  assert(contains_text(r.err, "has no `best` ending"), r.err)
+})
+
+test("a game with no history keeps no undo", fn() {
+  let g = engine.new_game(lighthouse)
+  g.history = nil
+  engine.step(g, "n")
+  assert_eq([g.room, g.history], ["path", nil])
+  assert(contains_text(engine.step(g, "undo"), "nothing to undo"))
+})
+
+# -- `lost` is exact (turn 48) -------------------------------------------------------
+#
+# For The Keeper's Light, `lost` must say so exactly when no win is left:
+# never while one is, and always when none is. The solver decides.
+let prop = import "prop"
+
+let agrees = fn(g) {
+  let why = engine.lost(g)
+  let path = solve.solve(g).path
+  if why != nil and path != nil { error("lost says {repr(why)}, but {path} wins") }
+  if why == nil and path == nil { error("not lost at move {g.moves} in {g.room}, but nothing wins") }
+  true
+}
+
+test("lost turns on exactly when the last way to the oil closes", fn() {
+  # Waiting on the beach: two moves from the boathouse, so a wait at move 23
+  # is the last one you can afford.
+  for n in [23, 24] {
+    let g = engine.new_game(lighthouse)
+    for _i in range(n) { engine.step(g, "wait") }
+    agrees(g)
+    assert_eq(engine.lost(g) != nil, n == 24)
+  }
+  # In the lamp room it's five moves, so it's lost from move 21.
+  for n in [20, 21] {
+    let [g, _r] = play(lighthouse, ["n", "n", "u"])
+    for _i in range(n - 3) { engine.step(g, "wait") }
+    agrees(g)
+    assert_eq(engine.lost(g) != nil, n == 21)
+  }
+  # Oil dropped in the cave is never lost: the beach steps stay open.
+  let [h, _r2] = play(lighthouse, ["d", "e", "take oil", "down", "drop oil", "up"])
+  for _i in range(20) { engine.step(h, "wait") }
+  agrees(h)
+  assert_eq(engine.lost(h), nil)
+})
+
+test("from random openings, lost agrees with the solver", fn() {
+  let words = solve.vocabulary(lighthouse)
+  prop.forall_with(%{runs: 6, max_size: 30, seed: 48}, prop.lists(prop.one_of(words)), fn(opening) {
+    let g = engine.new_game(lighthouse)
+    for c in opening { if not g.over { engine.step(g, c) } }
+    g.over or agrees(g)
+  })
+})

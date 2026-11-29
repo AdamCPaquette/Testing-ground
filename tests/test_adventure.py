@@ -92,6 +92,13 @@ class TestAdventure(unittest.TestCase):
         self.assertTrue(out.startswith("THE KEEPER'S LIGHT"))
         self.assertIn("the ship is safe; 16 moves", " ".join(out.split()))
 
+    def test_solve_prints_the_shortest_win(self):
+        # Turn 48: `main.kn <game> --solve` searches for the best ending.
+        status, out, err = play("", "lighthouse", "--solve")
+        self.assertEqual((status, err), (0, ""))
+        self.assertTrue(out.startswith("THE KEEPER'S LIGHT: 12 moves ("), out)
+        self.assertIn("down, east, take can, unbar door", out)
+
     def test_main_picks_the_third_game(self):
         # Turn 43: `main.kn telegraph` plays The Snowbound Wire, with exits taken by name.
         moves = ["take telegram", "n", "take capsule", "put telegram in capsule", "s", "d", "take corn",

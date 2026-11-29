@@ -160,4 +160,6 @@ let hints = [
     say: "All she needs now is the open sky."},
 ]
 
-let world = %{title, intro, start: "counter", rooms, items, rules, tick, marks, hints}
+let best = "THE END (the message got through"
+
+let world = %{title, intro, best, start: "counter", rooms, items, rules, tick, marks, hints}

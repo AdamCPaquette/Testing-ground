@@ -212,4 +212,6 @@ let hints = [
     say: "Light the fire, and keep it going till dawn."},
 ]
 
-let world = %{title, intro, start: "studio", rooms, items, rules, tick, state, marks, hints}
+let best = "THE END (best ending"
+
+let world = %{title, intro, best, start: "studio", rooms, items, rules, tick, state, marks, hints}

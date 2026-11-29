@@ -290,6 +290,31 @@ stuck only where the world's `lost` agrees. `where <thing>` is free: it
 names the room where you last saw something and gives the way there, but it
 knows only about things you've seen.
 
+**Solving.** `python -m kiln examples/adventure/main.kn lighthouse --solve`
+prints the shortest way to the game's best ending. Each world names its
+best ending with `best` (`"THE END (the ship is safe"`).
+- `solve.kn` is a breadth-first search over game states, using the
+  commands the hints type, every exit, and taking and dropping everything.
+- States that differ only in the move count count as one, and the earlier
+  one wins. That is sound because a refused command still spends a move:
+  you can always waste time, never get it back.
+- Copies made for the search keep no undo history, so `step` doesn't save
+  a snapshot every move.
+- The shortest ways beat the hints:
+  - The Keeper's Light: 12 moves, against the hints' 16.
+  - The Snowbound Wire: 15 moves, against 17 (pack the telegram without
+    picking up the capsule first).
+  - The Last Firing: 18 moves, against 19 (light the lamp where it
+    stands, without picking it up).
+- `tests/kiln/solve_test.kn` checks the solver, and uses it to check that
+  the Keeper's Light's `lost` is exact: no win from a lost state, and a
+  win from every state that isn't. The check runs on the boundary cases
+  and on random openings.
+  - It found that `lost` was late. Waiting on the beach, the game is lost
+    at move 24, not 25, because the boathouse is two moves away and the
+    tide turns at 25. So `lost` now also counts the moves to the
+    boathouse while the tide is still out.
+
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some
 of them locked. It draws each one whole, and again after a random walk with

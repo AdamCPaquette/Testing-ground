@@ -238,8 +238,11 @@ let step = fn(g, line) {
   if words == ["undo"] { return _undo(g) }
   if g.over { return "The game is over. (Type undo to take back the last move.)" }
   if contains(FREE, words) or (len(words) > 1 and words[0] == "where") { return _command(g, words) }
-  push(g.history, [trim(line), snapshot(g)])
-  if len(g.history) > UNDO_DEPTH { g.history = slice(g.history, 1) }
+  # A game with no history (a solver's copy, turn 48) keeps no undo.
+  if g.history != nil {
+    push(g.history, [trim(line), snapshot(g)])
+    if len(g.history) > UNDO_DEPTH { g.history = slice(g.history, 1) }
+  }
   g.moves = g.moves + 1
   let reply = _command(g, words)
   if g.over or g.world.tick == nil { return reply }
@@ -604,7 +607,7 @@ let snapshot = fn(g) -> json.stringify(%{
 
 # Take back the last move, in place (so the caller's `g` stays the game).
 let _undo = fn(g) -> match g.history {
-  [] -> "There's nothing to undo."
+  [] | nil -> "There's nothing to undo."
   _ -> {
     let [line, text] = pop(g.history)
     let back = restore(g.world, text)

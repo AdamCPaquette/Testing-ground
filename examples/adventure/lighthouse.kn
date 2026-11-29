@@ -6,7 +6,7 @@
 # which is not in line with it. The map draws that passage as an L-shaped
 # route. The tide is a flag the clock clears, so one exit closes for good.
 
-let %{flag, set_flag, carrying, take_away, finish} = import "engine"
+let %{flag, set_flag, carrying, take_away, finish, route} = import "engine"
 
 let title = "THE KEEPER'S LIGHT"
 
@@ -153,11 +153,21 @@ let hints = [
     say: "Now strike a light."},
 ]
 
-# The one way to lose for good before the wreck (turn 47): the tide is in and
-# the oil is still behind the barred boathouse door, with you outside it.
-let lost = fn(g) -> if not flag(g, "tide_out") and not flag(g, "boathouse_open") and g.room != "boathouse"
-    and contains(g.items.boathouse, "oil") {
-  "The oil is shut in the boathouse: the tide has closed the cave, and the door is barred from the inside."
-} else { nil }
+# The one way to lose for good before the wreck (turns 47 and 48): the oil is
+# still behind the barred boathouse door and the only other way in, through
+# the cave, is shut, or will be before you can get there. (Only the boathouse
+# can be cut off: the cave itself is always open from the beach.) You must be
+# in the boathouse by move TIDE_TURNS; inside, the bar is on your side. The
+# solver in tests/kiln/solve_test.kn checks that this is exact.
+let lost = fn(g) {
+  if g.room == "boathouse" or not contains(g.items.boathouse, "oil") or flag(g, "boathouse_open") { return nil }
+  if not flag(g, "tide_out") {
+    return "The oil is shut in the boathouse: the tide has closed the cave, and the door is barred from the inside."
+  }
+  let way = route(g, "boathouse")
+  if way != nil and g.moves + len(way) <= TIDE_TURNS { return nil }
+  "The oil is shut in the boathouse, and the tide will turn before you can get there."
+}
+let best = "THE END (the ship is safe"
 
-let world = %{title, intro, start: "beach", rooms, items, rules, tick, hints, lost, flags: %{tide_out: true}}
+let world = %{title, intro, best, start: "beach", rooms, items, rules, tick, hints, lost, flags: %{tide_out: true}}

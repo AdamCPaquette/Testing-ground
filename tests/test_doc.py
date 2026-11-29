@@ -106,13 +106,13 @@ class TestDoctests(unittest.TestCase):
         cwd = os.getcwd()
         os.chdir(ROOT)
         try:
-            status, out, err = cli("--test", *MODULES, "examples/adventure/engine.kn")
+            status, out, err = cli("--test", *MODULES, "examples/adventure/engine.kn", "examples/adventure/solve.kn")
         finally:
             os.chdir(cwd)
         self.assertEqual((status, err), (0, ""), out)
         total = int(out.strip().splitlines()[-1].split()[0])
         self.assertGreaterEqual(total, 90)
-        for mod in ["prelude", "json", "random", "prop", "draw", "engine"]:
+        for mod in ["prelude", "json", "random", "prop", "draw", "engine", "solve"]:
             self.assertRegex(out, rf"{mod}: [1-9]\d* examples, 0 failed")
 
     def test_failures_are_reported(self):
