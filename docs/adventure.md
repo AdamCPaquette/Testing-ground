@@ -5,7 +5,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 
 | module | exports | documented |
 |---|---|---|
-| `engine` | 36 | 36 |
+| `engine` | 38 | 38 |
 
 ## `engine`
 
@@ -352,8 +352,26 @@ not). tests/kiln/solve_test.kn checks it never exceeds the solver's
 shortest way, from random states of every game.
 ```kiln
 let telegraph = import "telegraph"
-engine.moves_needed(engine.new_game(telegraph.world))   # -> 11
+engine.moves_needed(engine.new_game(telegraph.world))   # -> 13
 ```
+
+#### `engine.tour(world, from, stops)`
+
+The fewest steps of a walk from `from` that calls at every room in `stops`,
+in any order, by every exit (turn 53: tighter than walking only to the
+farthest one). A depth-first search over orders, cut off once a partial walk
+is no shorter than the best whole one; there are only a handful of stops.
+Rooms that can't be reached at all are left out.
+```kiln
+let telegraph = import "telegraph"
+engine.tour(telegraph.world, "counter", ["boiler", "loft"])    # -> 4
+```
+
+#### `engine.HURRY`
+
+What `hint` adds when time is short (turn 53): 5 moves to spare or fewer.
+
+*number 5.*
 
 ### Playing
 

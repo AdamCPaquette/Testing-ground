@@ -150,7 +150,7 @@ class TestDoctests(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertEqual(status, 0, err)
-        self.assertIn("engine 36/36", out)
+        self.assertIn("engine 38/38", out)
 
 if __name__ == "__main__":
     unittest.main()

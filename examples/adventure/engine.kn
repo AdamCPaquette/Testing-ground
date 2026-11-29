@@ -805,18 +805,43 @@ let lost = fn(g) {
 # not). tests/kiln/solve_test.kn checks it never exceeds the solver's
 # shortest way, from random states of every game.
 #   let telegraph = import "telegraph"
-#   engine.moves_needed(engine.new_game(telegraph.world))   # -> 11
+#   engine.moves_needed(engine.new_game(telegraph.world))   # -> 13
 let moves_needed = fn(g) {
   if g.world.moves_needed != nil { return g.world.moves_needed(g) }
   let hints = g.world.hints or []
   if hints == [] { return nil }
   let open = filter(hints, fn(h) -> not _done(g, h))
   let acts = uniq(flat_map(open, fn(h) -> if h.do == nil { [] } else { [h.do] }))
-  let fetch = uniq(flat_map(open, fn(h) -> h.fetch or [])) |> filter(fn(id) -> not carrying(g, id))
+  # Only things lying somewhere now need a `take` (turn 53): one that doesn't
+  # exist yet may arrive in your hands, as the pot does off the wheel.
+  let fetch = uniq(flat_map(open, fn(h) -> h.fetch or [])) |> filter(fn(id) -> _lying(g, id) != nil)
   let rooms = [...flat_map(open, fn(h) -> if h.at == nil { [] } else { [h.at] }),
-               ...flat_map(fetch, fn(id) -> match _lying(g, id) { nil -> [], room -> [room] })]
-  let far = _distances(g.world, g.room)
-  len(acts) + len(fetch) + max([0, ...map(rooms, fn(r) -> far[r] or 0)])
+               ...map(fetch, fn(id) -> _lying(g, id))]
+  len(acts) + len(fetch) + tour(g.world, g.room, uniq(rooms))
+}
+
+# The fewest steps of a walk from `from` that calls at every room in `stops`,
+# in any order, by every exit (turn 53: tighter than walking only to the
+# farthest one). A depth-first search over orders, cut off once a partial walk
+# is no shorter than the best whole one; there are only a handful of stops.
+# Rooms that can't be reached at all are left out.
+#   let telegraph = import "telegraph"
+#   engine.tour(telegraph.world, "counter", ["boiler", "loft"])    # -> 4
+let tour = fn(world, from, stops) {
+  let dist = %{}
+  for r in [from, ...stops] { dist[r] = _distances(world, r) }
+  let todo = filter(uniq(stops), fn(r) -> r != from and has(dist[from], r))
+  let best = nil
+  let walk = fn(at, left, so_far) {
+    if best != nil and so_far >= best { return nil }
+    if left == [] {
+      best = so_far
+      return nil
+    }
+    for r in left { walk(r, filter(left, fn(x) -> x != r), so_far + dist[at][r]) }
+  }
+  walk(from, todo, 0)
+  best
 }
 
 # Steps from `from` to every room, by every exit, open or not.
@@ -839,6 +864,24 @@ let _distances = fn(world, from) {
   d
 }
 
+# The moves to spare before the deadline, at most: nil with no deadline or
+# no bound.
+let _spare = fn(g) {
+  let d = g.world.deadline
+  let need = moves_needed(g)
+  if d == nil or need == nil { nil } else { d.move - g.moves - need }
+}
+
+# What `hint` adds when time is short (turn 53): 5 moves to spare or fewer.
+let HURRY = 5
+let _hurry = fn(g) -> match _spare(g) {
+  nil -> ""
+  n if n > HURRY -> ""
+  0 -> " Hurry: you have no moves to spare."
+  1 -> " Hurry: you have at most 1 move to spare."
+  n -> " Hurry: you have at most {n} moves to spare."
+}
+
 # The reply to `time`, which doesn't spend a move.
 let _time = fn(g) {
   let d = g.world.deadline
@@ -859,7 +902,7 @@ let _hint = fn(g) {
   if h == nil { return "You've done everything the hints know about." }
   let again = g.hinted == h.say
   g.hinted = h.say
-  let say = _text(g, h.say)
+  let say = _text(g, h.say) + _hurry(g)
   if not again { return "Hint: {say} (Ask again for more.)" }
   let plan = _plan(g, h)
   let parts = match plan {

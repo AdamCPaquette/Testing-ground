@@ -290,7 +290,11 @@ test("no dead ends: from random openings, The Last Firing and The Snowbound Wire
 
 test("moves_needed never exceeds the shortest way, from anywhere", fn() {
   let prop = import "prop"
-  assert_eq(map([firing, lighthouse, telegraph], fn(w) -> engine.moves_needed(engine.new_game(w))), [14, 12, 11])
+  assert_eq(map([firing, lighthouse, telegraph], fn(w) -> engine.moves_needed(engine.new_game(w))), [16, 12, 13])
+  # (Turn 52's farthest-room walk gave [14, 12, 11]; turn 53's tour of every
+  # room still to visit is tighter. The shortest ways are [19, 12, 15]. The
+  # Last Firing's key and pot aren't lying anywhere at the start, so they
+  # get no `take`: the key will need one, but the pot won't.)
   for world in [firing, lighthouse, telegraph] {
     let words = solve.vocabulary(world)
     prop.forall_with(%{runs: 3, max_size: 25, seed: 52}, prop.lists(prop.one_of(words)), fn(opening) {
@@ -304,21 +308,21 @@ test("moves_needed never exceeds the shortest way, from anywhere", fn() {
 })
 
 test("the dawn: lost exactly when the bound runs past it, and never wrongly", fn() {
-  # The Snowbound Wire from the counter needs at least 11 moves, and dawn is
-  # move 50: lost after 40 waits, not after 39.
-  for n in [39, 40] {
+  # The Snowbound Wire from the counter needs at least 13 moves, and dawn is
+  # move 50: lost after 38 waits, not after 37.
+  for n in [37, 38] {
     let g = engine.new_game(telegraph)
     for _i in range(n) { engine.step(g, "wait") }
-    assert_eq(engine.lost(g) != nil, n == 40, n)
+    assert_eq(engine.lost(g) != nil, n == 38, n)
   }
   let g = engine.new_game(telegraph)
-  for _i in range(40) { engine.step(g, "wait") }
-  assert_eq(engine.lost(g), "Dawn comes at move 50, and what's left takes at least 11 more moves.")
+  for _i in range(38) { engine.step(g, "wait") }
+  assert_eq(engine.lost(g), "Dawn comes at move 50, and what's left takes at least 13 more moves.")
   assert_eq(solve.solve(g).path, nil)                # and really nothing wins
-  # The bound is sound, not exact: after 39 waits the shortest way (15)
+  # The bound is sound, not exact: after 37 waits the shortest way (15)
   # doesn't fit either, though lost can't tell yet.
   let h = engine.new_game(telegraph)
-  for _i in range(39) { engine.step(h, "wait") }
+  for _i in range(37) { engine.step(h, "wait") }
   assert_eq([engine.lost(h), fast(h).path], [nil, nil])
   # The Last Firing: the same, against its dawn at move 60.
   let f = engine.new_game(firing)
@@ -347,10 +351,10 @@ test("from late openings, the dawn's lost is never wrong", fn() {
 test("time says how many moves are left to spare, without spending one", fn() {
   let g = engine.new_game(telegraph)
   assert_eq(engine.step(g, "time"),
-            "Move 0. Dawn comes at move 50. What's left takes at least 11 more moves, so you have at most 39 to spare.")
+            "Move 0. Dawn comes at move 50. What's left takes at least 13 more moves, so you have at most 37 to spare.")
   assert_eq(g.moves, 0)
   for _i in range(45) { engine.step(g, "wait") }
-  assert_eq(engine.step(g, "time"), "Move 45. Dawn comes at move 50, and what's left takes at least 11 more moves: there isn't time.")
+  assert_eq(engine.step(g, "time"), "Move 45. Dawn comes at move 50, and what's left takes at least 13 more moves: there isn't time.")
   assert(starts_with(engine.step(g, "hint"), "Hint: You can't win from here. Dawn comes at move 50"))
   # The Keeper's Light uses its own, tighter bound.
   assert(contains_text(engine.step(engine.new_game(lighthouse), "time"), "The wreck comes at move 40. What's left takes at least 12"))
@@ -358,4 +362,47 @@ test("time says how many moves are left to spare, without spending one", fn() {
   assert_eq(engine.step(engine.new_game(%{...telegraph, deadline: nil}), "time"), "Move 0. There's no hurry.")
   assert_eq(engine.step(engine.new_game(%{...telegraph, hints: nil}), "time"), "Move 0. Dawn comes at move 50.")
   assert_eq(engine.moves_needed(engine.new_game(%{...telegraph, hints: nil})), nil)
+})
+
+# -- a tighter bound, and hurrying (turn 53) -------------------------------------------
+
+test("the bound tours every room still to visit, in the best order", fn() {
+  # From the counter the boiler and the loft are 2 away each (by every exit,
+  # locked or not). Boiler first, it's 4 more up to the loft: 6. Loft first,
+  # the mail chute drops you in the cellar, next to the boiler: 4.
+  assert_eq(engine.tour(telegraph, "counter", ["boiler", "loft"]), 4)
+  assert_eq(engine.tour(telegraph, "counter", ["boiler", "loft", "cellar", "counter"]), 4)
+  assert_eq(engine.tour(telegraph, "counter", []), 0)
+  assert_eq(engine.tour(telegraph, "loft", ["loft"]), 0)
+})
+
+test("hint says hurry when there are 5 moves or fewer to spare", fn() {
+  # 13 needed from the counter, dawn at 50: 37 to spare at the start, so
+  # 32 waits leave 5.
+  let g = engine.new_game(telegraph)
+  for _i in range(31) { engine.step(g, "wait") }
+  assert(not contains_text(engine.step(g, "hint"), "Hurry"))
+  engine.step(g, "wait")
+  assert(contains_text(engine.step(g, "hint"), "Hurry: you have at most 5 moves to spare."))
+  for _i in range(3) { engine.step(g, "wait") }
+  assert(contains_text(engine.step(g, "hint"), "Hurry: you have at most 2 moves to spare."))
+  engine.step(g, "wait")
+  assert(contains_text(engine.step(g, "hint"), "at most 1 move to spare"))
+  engine.step(g, "wait")
+  assert(contains_text(engine.step(g, "hint"), "Hurry: you have no moves to spare."))
+  engine.step(g, "wait")
+  assert(starts_with(engine.step(g, "hint"), "Hint: You can't win from here."))
+  # A world with no deadline never hurries.
+  let h = engine.new_game(%{...telegraph, deadline: nil})
+  for _i in range(45) { engine.step(h, "wait") }
+  assert(not contains_text(engine.step(h, "hint"), "Hurry"))
+})
+
+test("the bound charges no take for a thing that isn't lying anywhere yet", fn() {
+  # Found by a probe of the tighter bound: in the studio with the matches,
+  # the shortest way is 16, but counting a `take` for the pot (which comes
+  # off the wheel straight into your hands) made the bound 17.
+  let [g, _r] = play(firing, ["e", "take matches", "w"])
+  assert_eq(len(fast(g).path), 16)
+  assert(engine.moves_needed(g) <= 16, engine.moves_needed(g))
 })

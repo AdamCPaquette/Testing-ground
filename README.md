@@ -296,16 +296,19 @@ what}`: the last move on which it can still be won, and what happens then
 
 ```
 > time
-Move 0. Dawn comes at move 50. What's left takes at least 11 more moves, so you have at most 39 to spare.
+Move 0. Dawn comes at move 50. What's left takes at least 13 more moves, so you have at most 37 to spare.
 ```
 
 - `engine.moves_needed(g)` is a lower bound on the moves the rest of the
   game takes. It uses the world's own `moves_needed` if it has one (The
   Keeper's Light does). Otherwise it is worked out from the hints:
   - one command for each hint not yet done;
-  - one `take` for each thing they need that you don't carry;
-  - the walk to the farthest room still to visit, counting every exit,
-    locked or not.
+  - one `take` for each thing they need that is lying somewhere (a thing
+    that doesn't exist yet may arrive in your hands, as the pot does);
+  - the shortest walk that calls at every room still to visit, in the
+    best order (`engine.tour`), counting every exit, locked or not.
+- When there are 5 moves or fewer to spare, `hint` adds "Hurry: you have
+  at most 2 moves to spare."
 - A world with a `deadline` and no `lost` of its own is lost once
   `moves + moves_needed` passes the deadline. So both dawns now have a
   `lost`, and `hint` says so. The bound is sound but not exact: it can
