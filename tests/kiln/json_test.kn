@@ -62,3 +62,15 @@ test("unencodable values are errors", fn() {
 test("parse the rarer escapes", fn() {
   assert_eq(json.parse("\"a\\bb\\fc\""), "a{chr(8)}b{chr(12)}c")
 })
+
+test("characters beyond U+FFFF: surrogate pairs decode to one character (turn 57)", fn() {
+  let json = import "../../kiln/lib/json"
+  let s = json.parse("\"\\ud83d\\ude00\"")
+  assert_eq([s, len(s), ord(s)], ["😀", 1, 128512])
+  # Written back raw, and read back the same.
+  assert_eq(json.parse(json.stringify("a😀b")), "a😀b")
+  # Upper-case hex digits too, and the low half must be a low surrogate.
+  assert_eq(json.parse("\"\\uD83D\\uDE00\""), "😀")
+  assert(contains_text(try(json.parse, "\"\\ud83d\\u0041\"").err, "lone surrogate at 7"))
+  assert(contains_text(try(json.parse, "\"\\ude00\"").err, "lone surrogate at 1"))
+})

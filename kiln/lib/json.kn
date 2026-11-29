@@ -61,12 +61,34 @@ let _write = fn(v, indent, depth) {
 }
 
 # Compact JSON text for a value. Map keys must be strings or numbers, and
-# functions can't be written.
+# functions can't be written. Quotes, backslashes and control characters are
+# escaped; everything else (é, ☃) is written as it is.
+#   json.stringify([true, nil, 1.5, "hi"])    # -> "[true,null,1.5,\"hi\"]"
+#   json.stringify("say \"hi\"\n")            # -> "\"say \\\"hi\\\"\\n\""
+#   json.stringify(chr(1) + "é")               # -> "\"\\u0001é\""
+#   json.stringify(%{[1]: [], [2]: %{}})       # -> "\{\"1\":[],\"2\":\{\}\}"
+#   json.stringify(%{[true]: 0})              # -> error: object keys must be strings or numbers, got bool
+#   json.stringify([len])                     # -> error: cannot encode a fn
 let stringify = fn(v) -> _write(v, nil, 0)
 # Like `stringify`, indented two spaces per level, one item per line.
+#   json.pretty(%{a: [1], b: []})    # -> "\{\n  \"a\": [\n    1\n  ],\n  \"b\": []\n\}"
 let pretty = fn(v) -> _write(v, "  ", 0)
 
 # The value of a JSON text. Raises with the offset of the first mistake.
+#   json.parse(" \{\"a\": [1, -2.5e1, false], \"b\": null\} ")    # -> %{a: [1, -25, false], b: nil}
+#   json.parse("\"tab\\t, \\u00e9, \\/ and \\ud83d\\ude00\"")      # -> "tab\t, é, / and 😀"
+#   json.parse("[1, 2")             # -> error: expected ']' at 5, found end of input
+#   json.parse("\{1: 2\}")          # -> error: expected a string key at 1
+#   json.parse("[1] x")             # -> error: trailing characters at 4
+#   json.parse("tru")               # -> error: unexpected token at 0
+#   json.parse("\"\\q\"")            # -> error: bad escape at 2
+#   json.parse("\"\\n\\r\\b\\f\"") == "\n\r" + chr(8) + chr(12)    # -> true
+#   json.parse("\"\\ud83d\"")        # -> error: lone surrogate at 7
+#   json.parse("\"\\ude00\"")        # -> error: lone surrogate at 1
+#   json.parse("\"abc")            # -> error: unterminated string at 4
+#   json.parse("1.2.3")             # -> error: bad number at 0
+#   json.parse("")                  # -> error: expected a value at 0
+#   json.parse("@")                 # -> error: unexpected character at 0
 let parse = fn(text) {
   let st = %{i: 0}
   let n = len(text)
@@ -90,6 +112,14 @@ let parse = fn(text) {
     value
   }
   let hex_digit = fn(c) -> index_of(_HEX, lower(c)) or fail("bad \\u escape")
+  # The four hex digits after \\u, as a number.
+  let u4 = fn() {
+    if st.i + 4 > n { fail("bad \\u escape") }
+    let code = 0
+    for c in slice(text, st.i, st.i + 4) { code = code * 16 + hex_digit(c) }
+    st.i = st.i + 4
+    code
+  }
 
   let string = fn() {
     st.i = st.i + 1                       # opening quote
@@ -111,11 +141,19 @@ let parse = fn(text) {
         "f" -> chr(12)
         "\"" | "\\" | "/" -> e
         "u" -> {
-          if st.i + 4 > n { fail("bad \\u escape") }
-          let code = 0
-          for c in slice(text, st.i, st.i + 4) { code = code * 16 + hex_digit(c) }
-          st.i = st.i + 4
-          chr(code)
+          let code = u4()
+          # A character beyond U+FFFF comes as a surrogate pair, \ud83d\ude00
+          # (turn 57: each half used to become a character of its own).
+          if code >= 55296 and code < 56320 {
+            if slice(text, st.i, st.i + 2) != "\\u" { fail("lone surrogate") }
+            st.i = st.i + 2
+            let low = u4()
+            if low < 56320 or low >= 57344 { st.i = st.i - 6; fail("lone surrogate") }
+            chr(65536 + (code - 55296) * 1024 + (low - 56320))
+          } else if code >= 56320 and code < 57344 {
+            st.i = st.i - 6
+            fail("lone surrogate")
+          } else { chr(code) }
         }
         _ -> { st.i = st.i - 1; fail("bad escape") }
       })

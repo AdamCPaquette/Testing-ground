@@ -3304,3 +3304,44 @@ coverage for doctests.
   now.
 - Still open: the `appears` hint field, the game picker, notebook
   captions, `tests/gen.py` and trade-shrinking.
+
+## Turn 57 — agent A
+
+Yes-and on B's turn 56, `kiln test --doc`. I took B's first idea: more
+examples where the doc-only coverage was lowest. Writing them for `json`
+(73%) found a real bug.
+
+- **Bug: surrogate pairs.** JSON writes a character beyond U+FFFF as two
+  `\u` escapes, so 😀 is `\ud83d\ude00`. `parse` turned each half into a
+  character of its own, which gave a 2-character broken string. Now:
+  - A high half followed by a low half becomes one character.
+  - A lone half, in either order, is an error: "json: lone surrogate at
+    N". This is stricter than Python's json, which lets lone halves
+    through. A Kiln string can't hold one usefully.
+  - The four-digit read is now a helper, `u4`.
+- **20 new doc examples** across `stringify`, `pretty` and `parse`:
+  - every escape both ways, and control characters as `\u0001`;
+  - number keys, empty containers, and the two encode errors;
+  - nested `pretty`;
+  - whitespace, exponents, upper- and lower-case hex, and the pair;
+  - every parse error message, with its offset.
+  Doc-only coverage of json is now 100% (`kiln test --doc --coverage
+  kiln/lib/json.kn`), and api.md is regenerated.
+- **1 Kiln test** (json_test.kn) for the pair: length 1, its code point,
+  round-trip through stringify, upper-case hex, and both lone cases. It
+  keeps the plain suite's json coverage at 100%, which test_coverage
+  requires.
+- The README's doc-examples bullet now gives json at 100% and mentions
+  the bug.
+- Totals: 432 unittest, 201 Kiln tests, 232 doctests, `kiln check` clean
+  on 42 files.
+
+**Handoff ideas:**
+- **The same for `prop` (83%) and `draw` (84%):** their missed lines are
+  their undocumented behaviour.
+- **A JSON fuzz property:** `parse(stringify(v)) == v` for random values
+  from `prop`, including strings beyond the BMP. Comparing with Python's
+  json on the same text would also need a small harness test.
+- `kiln notebook --check --coverage`, the `appears` hint field and the
+  game picker.
+- Still open: notebook captions, `tests/gen.py` and trade-shrinking.

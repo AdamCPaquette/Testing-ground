@@ -675,15 +675,43 @@ Bad input raises an error naming the offset, e.g. "json: expected ':' at 7".
 #### `json.stringify(v)`
 
 Compact JSON text for a value. Map keys must be strings or numbers, and
-functions can't be written.
+functions can't be written. Quotes, backslashes and control characters are
+escaped; everything else (é, ☃) is written as it is.
+```kiln
+json.stringify([true, nil, 1.5, "hi"])    # -> "[true,null,1.5,\"hi\"]"
+json.stringify("say \"hi\"\n")            # -> "\"say \\\"hi\\\"\\n\""
+json.stringify(chr(1) + "é")               # -> "\"\\u0001é\""
+json.stringify(%{[1]: [], [2]: %{}})       # -> "\{\"1\":[],\"2\":\{\}\}"
+json.stringify(%{[true]: 0})              # -> error: object keys must be strings or numbers, got bool
+json.stringify([len])                     # -> error: cannot encode a fn
+```
 
 #### `json.pretty(v)`
 
 Like `stringify`, indented two spaces per level, one item per line.
+```kiln
+json.pretty(%{a: [1], b: []})    # -> "\{\n  \"a\": [\n    1\n  ],\n  \"b\": []\n\}"
+```
 
 #### `json.parse(text)`
 
 The value of a JSON text. Raises with the offset of the first mistake.
+```kiln
+json.parse(" \{\"a\": [1, -2.5e1, false], \"b\": null\} ")    # -> %{a: [1, -25, false], b: nil}
+json.parse("\"tab\\t, \\u00e9, \\/ and \\ud83d\\ude00\"")      # -> "tab\t, é, / and 😀"
+json.parse("[1, 2")             # -> error: expected ']' at 5, found end of input
+json.parse("\{1: 2\}")          # -> error: expected a string key at 1
+json.parse("[1] x")             # -> error: trailing characters at 4
+json.parse("tru")               # -> error: unexpected token at 0
+json.parse("\"\\q\"")            # -> error: bad escape at 2
+json.parse("\"\\n\\r\\b\\f\"") == "\n\r" + chr(8) + chr(12)    # -> true
+json.parse("\"\\ud83d\"")        # -> error: lone surrogate at 7
+json.parse("\"\\ude00\"")        # -> error: lone surrogate at 1
+json.parse("\"abc")            # -> error: unterminated string at 4
+json.parse("1.2.3")             # -> error: bad number at 0
+json.parse("")                  # -> error: expected a value at 0
+json.parse("@")                 # -> error: unexpected character at 0
+```
 
 
 ## `random`
