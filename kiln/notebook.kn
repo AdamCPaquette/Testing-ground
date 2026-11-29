@@ -1,0 +1,136 @@
+# kiln notebook: run a .kn file cell by cell and render it as Markdown.
+#
+#   python -m kiln notebook tour.kn              # writes tour.md
+#   python -m kiln notebook tour.kn -o out.md
+#   python -m kiln notebook tour.kn --check      # exit 1 if tour.md is stale
+#
+# A line starting with `# %%` begins a cell, and the rest of that line is the
+# cell's title. Comment lines at the top of a cell are prose (Markdown) and
+# the rest is code. Every cell runs in one shared context(), so definitions
+# carry forward, like a Jupyter notebook. A cell's printed output and final
+# value (if not nil) are shown under it. An error is shown in place, and the
+# remaining cells still run; the exit status is 1 if any cell failed.
+#
+# Line numbers in errors are the file's own: each cell is evaluated padded
+# with blank lines up to where it starts. Each cell gets its own source name
+# (`tour.kn#cell3`), so errors in functions defined by earlier cells still
+# quote the right text.
+
+let USAGE = "usage: python -m kiln notebook <file.kn> [-o out.md | --check]"
+
+let md_path = fn(p) -> if ends_with(p, ".kn") { slice(p, 0, -3) + ".md" } else { p + ".md" }
+
+let options = fn(argv) -> match argv {
+  [src] -> %{src, out: md_path(src), check: false}
+  [src, "-o", out] -> %{src, out, check: false}
+  [src, "--check"] -> %{src, out: md_path(src), check: true}
+  _ -> {
+    eprint(USAGE)
+    exit(2)
+  }
+}
+
+let _blank = fn(line) -> trim(line) == ""
+
+# -> [%{title, start, lines}], where start is the 0-based file line of lines[0].
+let split_cells = fn(text) {
+  let cells = []
+  let cur = %{title: nil, start: 0, lines: []}
+  let keep = fn(c) -> c.title != nil or not all(c.lines, _blank)
+  for [i, line] in enumerate(lines(text)) {
+    if starts_with(line, "# %%") {
+      if keep(cur) { push(cells, cur) }
+      let title = trim(slice(line, 4))
+      cur = %{title: if title == "" { nil } else { title }, start: i + 1, lines: []}
+    } else {
+      push(cur.lines, line)
+    }
+  }
+  if keep(cur) { push(cells, cur) }
+  cells
+}
+
+# A cell's leading comment lines (after any blank lines) are its prose.
+# -> %{prose: [line], code: [line], code_start: file line index of code[0]}
+let parse_cell = fn(%{lines: ls, start}) {
+  let i = 0
+  while i < len(ls) and _blank(ls[i]) { i = i + 1 }
+  let prose = []
+  while i < len(ls) and starts_with(trim(ls[i]), "#") {
+    let t = trim(ls[i])
+    push(prose, if starts_with(t, "# ") { slice(t, 2) } else { slice(t, 1) })
+    i = i + 1
+  }
+  while i < len(ls) and _blank(ls[i]) { i = i + 1 }
+  let code = slice(ls, i)
+  while len(code) > 0 and _blank(code[-1]) { code = slice(code, 0, -1) }
+  %{prose, code, code_start: start + i}
+}
+
+let fence = fn(lang, body) -> "```{lang}\n{body}\n```"
+
+# Does the cell end with a definition? Then, like Jupyter, its value isn't shown.
+# The last statement is found by its first line: the last line that starts in
+# column 0 and isn't a closing bracket or a comment.
+let ends_with_let = fn(code) {
+  let starts = code |> filter(fn(l) -> l != "" and not contains(" \t}])#", l[0]))
+  len(starts) > 0 and starts_with(starts[-1], "let ")
+}
+
+# Run every cell; -> %{markdown, cells, errors}
+let render = fn(path, text) {
+  let ctx = context()
+  let parts = []
+  let errors = 0
+  let cells = split_cells(text)
+  for [n, cell] in enumerate(cells) {
+    let %{prose, code, code_start} = parse_cell(cell)
+    if cell.title != nil { push(parts, "## {cell.title}") }
+    if len(prose) > 0 { push(parts, join(prose, "\n")) }
+    if len(code) > 0 {
+      let src = join(code, "\n")
+      push(parts, fence("kiln", src))
+      let padded = repeat("\n", code_start) + src
+      let %{value: result, output} = capture(fn() -> try(eval, ctx, padded, "{path}#cell{n + 1}"))
+      let shown = output
+      match result {
+        %{ok: nil} -> nil
+        %{ok: _} if ends_with_let(code) -> nil
+        %{ok: v} -> { shown = [...shown, "=> {repr(v)}"] }
+        %{report} -> {
+          errors = errors + 1
+          shown = [...shown, report]
+        }
+      }
+      if len(shown) > 0 { push(parts, fence("text", join(shown, "\n"))) }
+    }
+  }
+  %{markdown: join(parts, "\n\n") + "\n", cells: len(cells), errors}
+}
+
+let main = fn(argv) {
+  let opts = options(argv)
+  let text = match try(read_file, opts.src) {
+    %{ok: t} -> t
+    %{err} -> {
+      eprint("notebook: {err}")
+      exit(1)
+    }
+  }
+  let %{markdown, cells, errors} = render(opts.src, text)
+  let summary = "{cells} cell{if cells == 1 { "" } else { "s" }}, {errors} error{if errors == 1 { "" } else { "s" }}"
+  if opts.check {
+    let current = match try(read_file, opts.out) { %{ok: t} -> t, _ -> nil }
+    if current != markdown {
+      eprint("notebook: {opts.out} is out of date with {opts.src} (re-run without --check)")
+      exit(1)
+    }
+    print("{opts.out} is up to date ({summary})")
+  } else {
+    write_file(opts.out, markdown)
+    print("wrote {opts.out} ({summary})")
+  }
+  if errors > 0 { exit(1) }
+}
+
+main(args())

@@ -511,7 +511,20 @@ class Interpreter:
             except (_BreakSignal, _ContinueSignal) as sig:
                 raise _stray(sig) from None
 
-        return {"context": context, "eval": eval_, "repr": repr_}
+        def capture(f, *args):
+            """Call f(...args) with print() collected instead of shown (turn 17).
+
+            Returns %{value, output}. An error still propagates (after the
+            output is restored), so use capture(fn() -> try(...)) to keep both.
+            """
+            saved, self.output = self.output, []
+            try:
+                value = self.call(f, list(args), None)
+                return {"value": value, "output": self.output}
+            finally:
+                self.output = saved
+
+        return {"context": context, "eval": eval_, "repr": repr_, "capture": capture}
 
     def run(self, src, file="<input>"):
         self.depth = 0

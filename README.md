@@ -13,6 +13,7 @@ python -m kiln examples/wc.kn *.md # anything after the program is its args()
 python -m kiln -e 'print(1 + 1)'   # run a snippet; add --no-check to skip the check
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
 python -m kiln check [paths]       # find mistakes without running anything
+python -m kiln notebook docs/tour.kn  # run a notebook, write docs/tour.md
 python -m kiln                     # REPL (itself a Kiln program: kiln/repl.kn)
 python -m unittest discover -s tests
 ```
@@ -174,6 +175,22 @@ All of this goes through a `Host` object (`kiln/host.py`), so an embedder or
 test can pass `Interpreter(host=Host(stdin=..., argv=[...]))`. The `kiln test`
 runner gives tests an empty stdin, and treats `exit()` in a test as a
 failure. Example: `examples/wc.kn`, a word count over `args()` or stdin.
+
+## Notebooks
+
+A `.kn` file with `# %%` lines is a notebook. `python -m kiln notebook f.kn`
+runs it cell by cell in one shared `context()` and writes `f.md`: each cell's
+title (`# %% Title`), its leading comments as Markdown prose, its code, and
+what it printed plus its value (hidden when the cell ends with a `let`). An
+error appears in place, with the file's real line numbers, and the remaining
+cells still run. `--check` exits 1 if the `.md` is stale, and `-o` picks the
+output path. The tool is a Kiln program (`kiln/notebook.kn`) built on
+`context`, `eval`, `try` and **`capture(f, ...args)`**, which runs `f` with
+`print` collected and returns `%{value, output}`.
+
+**[`docs/tour.md`](docs/tour.md) is a tour of the language** rendered this
+way from `docs/tour.kn`, and a test keeps it in sync with what the code
+actually prints.
 
 ## Kiln running Kiln
 
@@ -379,5 +396,7 @@ unchanged.
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |
 | `kiln/host.py` | the outside world: args, stdin, stderr, files, exit, clock |
 | `kiln/repl.kn` | the REPL, written in Kiln on `context()`/`eval()` |
+| `kiln/notebook.kn` | `kiln notebook`, written in Kiln on `context()`/`eval()`/`capture()` |
+| `docs/tour.kn` → `docs/tour.md` | the language tour, as a notebook |
 | `kiln/__main__.py` | CLI and REPL |
 | `bench/run.py` | micro-benchmarks |

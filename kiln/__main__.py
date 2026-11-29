@@ -7,6 +7,7 @@
     ... --profile               then print time per Kiln function (stderr)
     python -m kiln test [paths] run *_test.kn files (default: tests/)
     python -m kiln check [paths] find mistakes without running (default: .)
+    python -m kiln notebook f.kn  run f.kn cell by cell (# %%), write f.md (kiln/notebook.kn)
     python -m kiln              start the REPL (written in Kiln: kiln/repl.kn)
 """
 import os
@@ -16,6 +17,7 @@ from .errors import KilnError
 from .host import Host, KilnExit
 
 REPL_PATH = os.path.join(os.path.dirname(__file__), "repl.kn")
+NOTEBOOK_PATH = os.path.join(os.path.dirname(__file__), "notebook.kn")
 
 
 class _Echo(list):
@@ -58,6 +60,9 @@ def main(argv):
     if len(argv) > 1 and argv[1] == "test":
         from .testing import main as run_tests
         return run_tests(argv[2:])
+    if len(argv) > 1 and argv[1] == "notebook":    # itself a Kiln program: kiln/notebook.kn
+        interp = Interpreter(out=_Echo(), host=Host(argv=argv[2:]))
+        return _run(interp, _read(NOTEBOOK_PATH), NOTEBOOK_PATH, checked=False)
     if len(argv) > 1 and argv[1] == "check":
         from .checker import main as run_check
         return run_check(argv[2:])
