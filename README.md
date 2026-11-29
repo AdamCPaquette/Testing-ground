@@ -13,6 +13,7 @@ python -m kiln examples/wc.kn *.md # anything after the program is its args()
 python -m kiln -e 'print(1 + 1)'   # run a snippet; add --no-check to skip the check
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
 python -m kiln test --coverage     # ...and report the lines they never ran
+python -m kiln test --doc          # the tests and every doc example in the tree
 python -m kiln check [paths]       # find mistakes without running anything
 python -m kiln notebook docs/tour.kn  # run a notebook, write docs/tour.md
 python -m kiln doc kiln/lib/draw.kn   # an API reference from a module's comments
@@ -753,6 +754,24 @@ coverage (statement lines the tests ran):
   the Lisp, the engine and the prelude.
 - The stdlib, the prelude and the Lisp are now at 100%, and a test keeps
   them there.
+
+**Doc examples as tests.** `python -m kiln test --doc [paths]` also runs
+the examples in the doc comments of every other `.kn` file under the paths
+that has any (the default path is then the whole tree). Each module's
+examples are reported as one test, `doc examples (N)`, with the same
+messages as `kiln doc --test`.
+
+- With `--coverage`, the examples count too. On their own, they cover the
+  prelude and the builtins completely, `random` 94%, `draw` 84%, `prop`
+  83% and `json` 73% (`python -m kiln test --doc --coverage kiln`).
+- The examples run from the test runner itself, not through
+  `kiln/doc.kn`, so the doc tool's own use of the prelude doesn't count as
+  coverage. A test checks that the two runners count and pass the same
+  examples in every module.
+- Building it found a bug in `kiln doc --test`: examples were evaluated
+  under the module's own file name. Under coverage, an example's line 2
+  counted as line 2 of the module. Examples are now named
+  `<path>#examples`, like a notebook's `#cellN`.
 
 ### Property tests
 

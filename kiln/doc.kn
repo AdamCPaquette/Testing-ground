@@ -280,8 +280,11 @@ let examples = fn(src) {
 }
 
 # Run one value of source in the sandbox, with prints swallowed:
-# %{ok: value} or %{err: message}.
-let _run = fn(box, src, path) -> capture(fn() -> try(eval, box, src, path)).value
+# %{ok: value} or %{err: message}. The source is named `<path>#examples`, not
+# the module's own path (turn 56): examples aren't lines of the module, and
+# under `kiln test --doc --coverage` an example's line 1 would otherwise count
+# as the module's line 1.
+let _run = fn(box, src, path) -> capture(fn() -> try(eval, box, src, "{path}#examples")).value
 
 # A failure message for one checked line, or nil if it passed.
 let _check_line = fn(box, path, ex, setup) {

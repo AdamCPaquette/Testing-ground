@@ -9,8 +9,9 @@
                                 run sandboxed: only the allowed capabilities
                                 (files stdio process clock import), and at most
                                 N steps (calls, loop iterations, items built)
-    python -m kiln test [--coverage] [paths]
-                                run *_test.kn files (default: tests/); --coverage reports lines run
+    python -m kiln test [--coverage] [--doc] [paths]
+                                run *_test.kn files (default: tests/); --coverage reports lines run;
+                                --doc also runs doc examples (default path then: .)
     python -m kiln check [paths] find mistakes without running (default: .)
     python -m kiln notebook f.kn  run f.kn cell by cell (# %%), write f.md (kiln/notebook.kn)
     python -m kiln doc m.kn... [-o out.md | --check out.md]

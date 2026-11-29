@@ -66,7 +66,9 @@ class Coverage:
         """[(file, statement lines, covered lines)] for each measured file."""
         out = []
         for f in self.files():
-            if not include(f):
+            # Code with no file behind it (an `eval` given no name, which is
+            # "<eval:1>") has no lines to report against (turn 56).
+            if not include(f) or (f != PRELUDE_NAME and not os.path.isfile(f)):
                 continue
             lines = statement_lines(_source(f), f)
             covered = {n for n in lines if (f, n) in self.hits}
