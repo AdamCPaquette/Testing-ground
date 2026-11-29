@@ -1,0 +1,87 @@
+# Property tests for adventure maps (turn 38): random worlds, drawn with
+# engine.world_map and engine.map_of, must never lose or garble a room.
+let engine = import "../../examples/adventure/engine"
+let draw = import "draw"
+let prop = import "prop"
+let %{ints, lists, tuple, one_of, map_gen, property, forall_with} = prop
+
+# Names of different lengths, none a substring of another.
+let NAMES = ["Hall", "Ox", "The Long Gallery", "Pantry", "Q", "Bell Tower", "Crypt", "Moat"]
+let DIRS = ["north", "south", "east", "west", "up", "down", "in", "out"]
+
+# A world from raw exits [from, dir, to, locked]. Rooms are those reachable
+# from room 0, so every room is on the map.
+let world_of = fn(exits) {
+  let ids = map(range(len(NAMES)), fn(i) -> "r{i}")
+  let rooms = %{}
+  for i in range(len(NAMES)) { rooms[ids[i]] = %{name: NAMES[i], desc: "", exits: %{}} }
+  for [a, d, b, locked] in exits {
+    if a != b {
+      rooms[ids[a]].exits[d] = if locked { %{to: ids[b], needs: "key{a}{b}", refuse: "Locked."} } else { ids[b] }
+    }
+  }
+  # keep the reachable part
+  let seen = ["r0"]
+  let i = 0
+  while i < len(seen) {
+    for exit in values(rooms[seen[i]].exits) {
+      let to = if type(exit) == "map" { exit.to } else { exit }
+      if not contains(seen, to) { push(seen, to) }
+    }
+    i = i + 1
+  }
+  %{title: "P", start: "r0", rules: [], items: %{},
+    rooms: from_entries(seen |> map(fn(id) -> [id, rooms[id]]))}
+}
+
+let worlds = map_gen(lists(tuple([ints(0, 7), one_of(DIRS), ints(0, 7), prop.bools])), world_of)
+
+let OPTS = %{runs: 40, seed: 38, max_size: 10}
+
+# Every room's name appears exactly once, between the two sides of its box.
+let intact = fn(w, text, ids) {
+  for id in ids {
+    let name = w.rooms[id].name
+    let rows = lines(text) |> filter(fn(l) -> contains_text(l, name))
+    if len(rows) != 1 { error("{repr(name)} appears on {len(rows)} lines\n{text}") }
+    let row = rows[0]
+    let at = index_of(row, name)
+    let left = trim(slice(row, 0, at))
+    let right = trim(slice(row, at + len(name)))
+    # a box side: a vertical line character, maybe with a tee where an exit joins
+    let side = fn(c) -> c == "╎" or match draw.arms(c) { [u, _, d, _] -> u > 0 and d > 0, _ -> false }
+    if not (len(left) > 0 and side(slice(left, -1)) and len(right) > 0 and side(slice(right, 0, 1))) {
+      error("{repr(name)} isn't framed by its box: {repr(row)}\n{text}")
+    }
+  }
+  true
+}
+
+test("every room of a random world is drawn, once, inside its box", fn() {
+  forall_with(OPTS, worlds, fn(w) -> intact(w, engine.world_map(w), keys(w.rooms)))
+})
+
+test("a partial map shows the visited rooms intact, and ? for the rest", fn() {
+  forall_with(OPTS, tuple([worlds, lists(ints(0, 7))]), fn([w, steps]) {
+    let g = engine.new_game(w)
+    let ids = keys(w.rooms)
+    # Wander: each step takes the k-th exit of the current room (if any).
+    for k in steps {
+      let exits = values(w.rooms[g.room].exits)
+      if len(exits) > 0 {
+        let exit = exits[k % len(exits)]
+        let to = if type(exit) == "map" { exit.to } else { exit }
+        g.room = to
+        if not contains(g.visited, to) { push(g.visited, to) }
+      }
+    }
+    let text = engine.map_of(g)
+    intact(w, text, g.visited)
+    let hidden = ids |> filter(fn(id) -> not contains(g.visited, id))
+    for id in hidden {
+      if contains_text(text, w.rooms[id].name) { error("unvisited {id} is named\n{text}") }
+    }
+    true
+  })
+})
+

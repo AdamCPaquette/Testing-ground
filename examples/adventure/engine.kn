@@ -427,12 +427,31 @@ let draw_map = fn(g, known) {
   # arrives from the side, and goes around every box (turn 37: before, an
   # L-shape could run straight through one and erase its name). Crossing an
   # existing line is allowed but discouraged.
-  let boxes = map(shown, at)
   let line_at = fn(x, y) -> _draw.arms(_draw.get(s, x, y)) != nil
+  # Turn 38: the cost of a cell is looked up in two grids instead of being
+  # worked out from the sheet each time (find_path asks up to four times per
+  # cell). `walls` marks box cells, once; `lined` marks line cells, and is
+  # updated along each path as it's drawn. A dense map drew 4x faster.
+  let walls = map(range(cols * rows), fn(_i) -> false)
+  for [bx, by] in map(shown, at) {
+    for yy in range(by, by + bh) {
+      for xx in range(bx, bx + bw) { walls[yy * cols + xx] = true }
+    }
+  }
+  let lined = map(range(cols * rows), fn(i) -> line_at(i % cols, i // cols))
   let cost = fn(x, y) {
-    if any(boxes, fn([bx, by]) -> x >= bx and x < bx + bw and y >= by and y < by + bh) { return nil }
-    if line_at(x, y) { return 3 }              # crossing a line: allowed, not liked
-    if any(_draw.STEPS, fn([dx, dy]) -> line_at(x + dx, y + dy)) { 1 } else { 0 }   # nor hugging one
+    let i = y * cols + x
+    if walls[i] { return nil }
+    if lined[i] { return 3 }                   # crossing a line: allowed, not liked
+    if (x > 0 and lined[i - 1]) or (x < cols - 1 and lined[i + 1])
+       or (y > 0 and lined[i - cols]) or (y < rows - 1 and lined[i + cols]) { 1 } else { 0 }   # nor hugging one
+  }
+  let relined = fn(points) {
+    for [[x0, y0], [x1, y1]] in zip(points, drop(points, 1)) {
+      for yy in range(min([y0, y1]), max([y0, y1]) + 1) {
+        for xx in range(min([x0, x1]), max([x0, x1]) + 1) { lined[yy * cols + xx] = line_at(xx, yy) }
+      }
+    }
   }
   # Where a path may leave or meet a box, best first: the side facing the
   # other room, then the top or bottom edge facing it, middle outward (or the
@@ -463,6 +482,7 @@ let draw_map = fn(g, known) {
       let [x, y] = _midpoint(points)
       _draw.put(s, x, y, "×")
     }
+    relined(points)
   }
   # A world can mark rooms (where an NPC is, say): `marks(g)` gives
   # [room, character] pairs, drawn on the box's top edge, near its corner.

@@ -444,9 +444,10 @@ let _TURN = 4                                        # what a bend costs, in cel
 let find_path = fn(cols, rows, from, to, cost) {
   let [fx, fy] = from
   let [tx, ty] = to
-  let size = cols * rows * 4
-  let best = map(range(size), fn(_i) -> nil)
-  let back = map(range(size), fn(_i) -> nil)
+  # Maps, not lists, so only the states reached cost anything (turn 38:
+  # filling two lists of cols * rows * 4 nils was a fifth of a map's time).
+  let best = %{}
+  let back = %{}
   let buckets = [[]]
   let state = fn(x, y, d) -> (y * cols + x) * 4 + d
   let offer = fn(st, c, from_st) {

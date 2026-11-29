@@ -222,6 +222,12 @@ runs on the same engine, with no changes to the engine except one feature:
   with. The tide is a flag that starts set, and the clock clears it at move
   25, closing the passage for good.
 
+**Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
+build random worlds: up to 8 rooms, compass and non-compass exits, and some
+of them locked. It draws each one whole, and again after a random walk with
+`?` rooms. Every visited room's name must appear exactly once, between the
+two sides of its box. A failure shrinks to the smallest world that shows it.
+
 ## A Lisp, written in Kiln
 
 `examples/lisp/lisp.kn` is a small Scheme (about 300 lines of Kiln): a reader,
