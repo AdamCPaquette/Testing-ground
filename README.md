@@ -138,6 +138,8 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 
 ## A text adventure, written in Kiln
 
+![The map of The Last Firing, drawn as SVG by draw.svg](docs/pictures/the-last-firing.svg)
+
 ```
 python -m kiln examples/adventure/main.kn               # The Last Firing
 python -m kiln examples/adventure/main.kn lighthouse    # The Keeper's Light
@@ -487,6 +489,17 @@ Standard modules (written in Kiln):
     Adventure maps use the same merging, so exits join their rooms with tees.
     `route(s, x0, y0, x1, y1, weight, first)` is an L-shaped link: across
     first (`"h"`) or up or down first (`"v"`). It returns the corner.
+  - **SVG:** `svg(s)` renders a sheet as an SVG image, and `sheet_of(text)`
+    turns any text picture (a map, a table) back into a sheet. Line
+    characters are drawn as strokes built from their arms, not with a font,
+    so boxes join exactly at any size. Light lines are thin, heavy ones
+    thick, and double lines are two strokes that close their corners. Light
+    lines meet double ones at the outer stroke. Everything else is
+    monospace text, and the colours follow light and dark mode.
+    `docs/pictures.kn` draws the pictures in `docs/pictures/` (a test keeps
+    them current):
+
+    ![Kiln's pipeline, drawn by draw.svg](docs/pictures/pipeline.svg)
   - Paths around things: `find_path(cols, rows, from, to, cost)` is Dijkstra's
     algorithm on the grid, with a step costing 1 and a bend 4 more, and
     `cost(x, y)` blocking a cell (nil) or making it dearer. It returns the
@@ -728,5 +741,6 @@ unchanged.
 | `docs/adventure.md` | the adventure engine's reference, from `examples/adventure/engine.kn` |
 | `docs/tour.kn` → `docs/tour.md` | the language tour, as a notebook |
 | `docs/gallery.kn` → `docs/gallery.md` | text graphics with `draw`, as a notebook |
+| `docs/pictures.kn` → `docs/pictures/*.svg` | the maps and diagrams as SVG, via `draw.svg` |
 | `kiln/__main__.py` | CLI and REPL |
 | `bench/run.py` | micro-benchmarks |

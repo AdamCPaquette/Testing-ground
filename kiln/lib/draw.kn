@@ -567,6 +567,94 @@ let crop = fn(s) {
   out
 }
 
+# -- SVG (turn 39) ------------------------------------------------------------------
+
+# A sheet holding a text picture (as `show` prints it): one row per line,
+# as wide as the longest.
+#   draw.sheet_of("ab\nc").cols    # -> 2
+#   draw.show(draw.sheet_of("┌┐\n└┘"))   # -> "┌┐\n└┘"
+let sheet_of = fn(text) {
+  let rows = map(lines(text), chars)
+  let s = sheet(max([1, ...map(rows, len)]), max([1, len(rows)]))
+  for [y, row] in enumerate(rows) {
+    for [x, ch] in enumerate(row) { s.cells[y][x] = ch }
+  }
+  s
+}
+
+let _DASHED = %{["╌"]: "h", ["┄"]: "h", ["┈"]: "h", ["╎"]: "v", ["┆"]: "v", ["┊"]: "v"}
+let _XML = %{["&"]: "&amp;", ["<"]: "&lt;", [">"]: "&gt;", ["\""]: "&quot;"}
+let _xml = fn(t) -> join(map(chars(t), fn(c) -> _XML[c] or c), "")
+
+# A sheet as an SVG image. Line characters are drawn as strokes, not with a
+# font, so boxes join exactly at any size: each arm of a character is a
+# stroke from the cell's centre to its edge, light thin, heavy thick and
+# double as two parallel strokes. Dashed lines are dashed strokes, and every
+# other character is monospace text in its cell. Colours follow the
+# viewer's light or dark mode. Cells are 10 x 20 units.
+#   contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
+let svg = fn(s) {
+  let [cw, ch] = [10, 20]
+  let paths = %{["1"]: [], ["2"]: [], ["3"]: [], dash: []}
+  let texts = []
+  for y in range(s.rows) {
+    for x in range(s.cols) {
+      let c = s.cells[y][x]
+      let [mx, my] = [x * cw + cw // 2, y * ch + ch // 2]
+      match [arms(c), _DASHED[c]] {
+        [nil, "h"] -> push(paths.dash, "M{x * cw} {my}h{cw}")
+        [nil, "v"] -> push(paths.dash, "M{mx} {y * ch}v{ch}")
+        [nil, _] if c != " " -> push(texts, [mx, y * ch + 15, c])
+        [nil, _] -> nil
+        [a, _] -> {
+          # The arms: up, right, down, left, as [dx, dy] to the cell's edge.
+          let ends = [[0, -ch // 2], [cw // 2, 0], [0, ch // 2], [-cw // 2, 0]]
+          for i in range(4) {
+            let w = a[i]
+            let [dx, dy] = ends[i]
+            let sgn = if dx + dy > 0 { 1 } else { -1 }       # outward along the arm
+            # The arms at right angles to this one, on its -2 and +2 sides.
+            let [side_lo, side_hi] = if dx == 0 { [a[3], a[1]] } else { [a[0], a[2]] }
+            if w == 3 {
+              # Two strokes, 2 units either side. Each stops short where an arm
+              # leaves on its own side, runs 2 past the centre to close a
+              # corner, and otherwise meets its partner from the opposite arm
+              # in the middle.
+              for [off, mine, other] in [[-2, side_lo, side_hi], [2, side_hi, side_lo]] {
+                let reach = if mine > 0 { 2 } else if other > 0 and a[(i + 2) % 4] == 0 { -2 } else { 0 }
+                let [sx, sy] = if dx == 0 { [mx + off, my + sgn * reach] } else { [mx + sgn * reach, my + off] }
+                push(paths["3"], "M{sx} {sy}L{mx + dx + if dx == 0 { off } else { 0 }} {my + dy + if dy == 0 { off } else { 0 }}")
+              }
+            } else if w > 0 {
+              # A single line meeting a double one starts at its outer stroke.
+              let gap = if max([side_lo, side_hi, a[(i + 2) % 4]]) == 3 { 2 } else { 0 }
+              push(paths[str(w)], "M{mx + sgn * gap * abs(dx) // max([1, abs(dx)])} {my + sgn * gap * abs(dy) // max([1, abs(dy)])}l{dx - sgn * gap * abs(dx) // max([1, abs(dx)])} {dy - sgn * gap * abs(dy) // max([1, abs(dy)])}")
+            }
+          }
+        }
+      }
+    }
+  }
+  let stroke = fn(d, width, extra) -> if len(d) == 0 { "" } else {
+    "<path class=\"ln\" stroke-width=\"{width}\"{extra} d=\"{join(d, "")}\"/>"
+  }
+  let text = if len(texts) == 0 { "" } else {
+    let parts = map(texts, fn([tx, ty, c]) -> "<text x=\"{tx}\" y=\"{ty}\">{_xml(c)}</text>")
+    "<g class=\"tx\">{join(parts, "")}</g>"
+  }
+  join([
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {s.cols * cw} {s.rows * ch}\" width=\"{s.cols * cw}\" height=\"{s.rows * ch}\">",
+    "<style>.ln\{fill:none;stroke:#1f2328;stroke-linecap:square\}.tx\{fill:#1f2328;font:15px ui-monospace,Menlo,Consolas,monospace;text-anchor:middle\}" +
+      "@media (prefers-color-scheme:dark)\{.ln\{stroke:#e6edf3\}.tx\{fill:#e6edf3\}\}</style>",
+    stroke(paths["1"], "1.5", ""),
+    stroke(paths["2"], "3", ""),
+    stroke(paths["3"], "1.2", ""),
+    stroke(paths.dash, "1.5", " stroke-dasharray=\"3 3\""),
+    text,
+    "</svg>",
+  ] |> filter(fn(p) -> p != ""), "\n") + "\n"
+}
+
 # The sheet as text, without trailing spaces or trailing blank lines.
 let show = fn(s) {
   let rows = map(s.cells, _rstrip)

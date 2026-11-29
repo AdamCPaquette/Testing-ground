@@ -1,0 +1,49 @@
+# The SVG pictures in docs/pictures/, drawn by Kiln's draw.svg from the same
+# text sheets the terminal shows.
+#
+#   python -m kiln docs/pictures.kn            # (re)write them
+#   python -m kiln docs/pictures.kn --check    # exit 1 if any is stale
+let draw = import "draw"
+let engine = import "../examples/adventure/engine"
+let firing = import "../examples/adventure/game"
+let lighthouse = import "../examples/adventure/lighthouse"
+
+# Kiln's pipeline, as in the gallery's "Tables and junctions" cell.
+let pipeline = fn() {
+  let s = draw.sheet(52, 7)
+  let label = fn(x, y, w, text) -> draw.write(s, x + (w - len(text)) // 2, y + 1, text)
+  for [x, text] in [[0, "source"], [13, "tokens"], [26, "AST"], [39, "closures"]] {
+    draw.box(s, x, 0, 12, 3, if text == "closures" { "double" } else { "light" })
+    label(x, 0, 12, text)
+  }
+  for x in [11, 24, 37] { draw.link(s, x, 1, x + 2, 1, "light") }
+  draw.box(s, 24, 4, 16, 3, "heavy")
+  label(24, 4, 16, "kiln check")
+  draw.link(s, 31, 2, 31, 4, "heavy")
+  draw.show(s)
+}
+
+let PICTURES = [
+  ["the-last-firing.svg", fn() -> engine.world_map(firing.world)],
+  ["the-keepers-light.svg", fn() -> engine.world_map(lighthouse.world)],
+  ["pipeline.svg", pipeline],
+]
+
+let here = "docs/pictures/"
+let check = contains(args(), "--check")
+let stale = []
+for [name, picture] in PICTURES {
+  let svg = draw.svg(draw.sheet_of(picture()))
+  let path = here + name
+  if check {
+    if not exists(path) or read_file(path) != svg { push(stale, path) }
+  } else {
+    write_file(path, svg)
+    print("wrote {path}")
+  }
+}
+if len(stale) > 0 {
+  eprint("pictures: out of date: {join(stale, ", ")} (re-run python -m kiln docs/pictures.kn)")
+  exit(1)
+}
+if check { print("{len(PICTURES)} pictures up to date") }

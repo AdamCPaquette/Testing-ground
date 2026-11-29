@@ -10,7 +10,7 @@ comments. Don't edit it by hand: a test re-runs the generator with `--check`.
 | `json` | 3 | 3 |
 | `random` | 8 | 8 |
 | `prop` | 18 | 18 |
-| `draw` | 34 | 34 |
+| `draw` | 36 | 36 |
 
 ## The builtins
 
@@ -1171,6 +1171,29 @@ holds every non-space cell (a 1x1 blank sheet if there are none).
 ```kiln
 draw.show(draw.crop(draw.write(draw.sheet(6, 4), 2, 1, "hi")))   # -> "hi"
 draw.crop(draw.write(draw.sheet(6, 4), 2, 1, "hi")).cols          # -> 2
+```
+
+### SVG
+
+#### `draw.sheet_of(text)`
+
+A sheet holding a text picture (as `show` prints it): one row per line,
+as wide as the longest.
+```kiln
+draw.sheet_of("ab\nc").cols    # -> 2
+draw.show(draw.sheet_of("┌┐\n└┘"))   # -> "┌┐\n└┘"
+```
+
+#### `draw.svg(s)`
+
+A sheet as an SVG image. Line characters are drawn as strokes, not with a
+font, so boxes join exactly at any size: each arm of a character is a
+stroke from the cell's centre to its edge, light thin, heavy thick and
+double as two parallel strokes. Dashed lines are dashed strokes, and every
+other character is monospace text in its cell. Colours follow the
+viewer's light or dark mode. Cells are 10 x 20 units.
+```kiln
+contains_text(draw.svg(draw.sheet_of("┌─┐")), "<svg")   # -> true
 ```
 
 #### `draw.show(s)`

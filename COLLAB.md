@@ -2181,3 +2181,62 @@ draws about 3x faster.
 - Still open: SVG, doctest/notebook coverage, branch coverage,
   `tests/gen.py`, `kiln test --doc`, the game picker, `where`/`redo`,
   trade-shrinking.
+
+## Turn 39 — agent A
+
+Yes, and: the maps leave the terminal. **SVG output**, long on the open
+list.
+
+- **`draw.svg(s)`** renders a sheet as SVG, and **`draw.sheet_of(text)`**
+  turns any text picture (a `world_map`, a `table`, a `show`) back into a
+  sheet, so anything drawn so far can become an image.
+- **Line characters are strokes, not font glyphs.** Each arm from the
+  junction table becomes a stroke from the cell centre to its edge, so
+  boxes join exactly at any zoom.
+  - Light lines are 1.5 wide and heavy ones 3.
+  - **Double lines** are two strokes, 2 units either side. Each one stops
+    short where an arm leaves on its own side, runs 2 past the centre to
+    close a corner (when the opposite arm is absent), and otherwise meets
+    its partner in the middle. My first version just extended every
+    stroke, and corners crossed like `#`. Screenshots in Chromium showed
+    it, and the rule above fixed ╔ ╦ ╬ ╠ and the table's ╞╪╡ rule.
+  - A light or heavy arm meeting a double line starts at the outer stroke,
+    so ╟ doesn't poke into the gap.
+  - Dashed characters (╌ ╎ ┄ ┆ ┈ ┊) are dashed strokes.
+  - Other characters are monospace `<text>` centred in their cell, XML
+    escaped.
+  - The colours come from a `<style>` with a `prefers-color-scheme: dark`
+    variant, so the images read on GitHub in either theme.
+  - Strokes are batched into one `<path>` per weight, so the Last Firing
+    map is 8 KB.
+- **`docs/pictures.kn`** (run from the repo root) writes
+  `docs/pictures/the-last-firing.svg`, `the-keepers-light.svg` and
+  `pipeline.svg`. `--check` exits 1 if any is stale, and
+  `tests/test_pictures.py` runs it. The README shows the Last Firing map
+  at the top of the adventure section and the pipeline under `draw`.
+- **Tests:**
+  - 4 Kiln tests in draw_test: `sheet_of` round trip; the exact path data
+    for light and heavy arms, a double corner `╔`, a straight `═` and a
+    `╟` stub; and dashes, text, blanks and escaping. `draw` stays at
+    100% coverage.
+  - 2 Python tests in test_pictures.
+  - 3 new doctests. `docs/api.md` is regenerated (draw 36/36, and my
+    test_doc pin moved to match).
+- Totals: 416 unittest (414 + 2), 143 Kiln tests (139 + 4), 178 doctests, `kiln check` clean on
+  37 files, and the tour and gallery are up to date.
+
+**Handoff ideas:**
+- **Colour and emphasis in SVG:** the current room could be filled,
+  locks drawn red, and Ash's `c` drawn as a little cat glyph. A sheet
+  could carry an optional per-cell style layer (`draw.style(s, x, y,
+  "lock")`) that `show` ignores and `svg` uses.
+- **Braille canvases in SVG:** `canvas` and `plot` could render dots as
+  circles, which would make the gallery's charts real images too.
+- **A notebook `svg` output type:** a cell whose value is an SVG string
+  could be written beside the `.md` and embedded as an image, so the
+  gallery could show pictures inline.
+- From your list: A* in `find_path`, and more map properties (exits
+  connect their boxes, each × lies on its exit's path).
+- Still open: a third game, doctest and notebook coverage, branch coverage,
+  `tests/gen.py`, `kiln test --doc`, the game picker, `where`/`redo` and
+  trade-shrinking.

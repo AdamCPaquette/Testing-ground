@@ -215,3 +215,49 @@ test("crop trims a blank border", fn() {
   assert_eq([draw.crop(draw.sheet(4, 4)).cols, draw.crop(draw.sheet(4, 4)).rows], [1, 1])
   assert_eq(draw.STEPS, [[0, -1], [1, 0], [0, 1], [-1, 0]])
 })
+
+# -- turn 39: SVG --
+
+let path_of = fn(svg, width) {
+  let tag = find(lines(svg), fn(l) -> contains_text(l, "stroke-width=\"{width}\""))
+  if tag == nil { nil } else { split(split(tag, " d=\"")[1], "\"")[0] }
+}
+
+test("sheet_of reads a text picture back into a sheet", fn() {
+  let s = draw.sheet_of("ab\nc\n")
+  assert_eq([s.cols, s.rows, s.cells[1]], [2, 2, ["c", " "]])
+  assert_eq([draw.sheet_of("").cols, draw.sheet_of("").rows], [1, 1])
+  let t = draw.table([["a", 1]], %{})
+  assert_eq(draw.show(draw.sheet_of(t)), t)
+})
+
+test("svg: light and heavy arms run from the cell's centre to its edges", fn() {
+  let svg = draw.svg(draw.sheet_of("┌┐\n┗━"))
+  assert(starts_with(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 40\""), svg)
+  assert(ends_with(svg, "</svg>\n"))
+  assert_eq(path_of(svg, "1.5"), "M5 10l5 0M5 10l0 10M15 10l0 10M15 10l-5 0")
+  assert_eq(path_of(svg, "3"), "M5 30l0 -10M5 30l5 0M15 30l5 0M15 30l-5 0")
+  assert_eq(path_of(svg, "1.2"), nil)               # no double lines, no double path
+  assert(contains_text(svg, "prefers-color-scheme:dark"))
+})
+
+test("svg: double lines close their corners and meet light ones at the outer stroke", fn() {
+  let corner = path_of(draw.svg(draw.sheet_of("╔")), "1.2")
+  # right arm: outer (y 8) runs back to x 3, inner (y 12) stops at x 7;
+  # down arm: outer (x 3) from y 8, inner (x 7) from y 12.
+  assert_eq(corner, "M3 8L10 8M7 12L10 12M3 8L3 20M7 12L7 20")
+  assert_eq(path_of(draw.svg(draw.sheet_of("═")), "1.2"), "M5 8L10 8M5 12L10 12M5 8L0 8M5 12L0 12")
+  # ╟: the light arm starts at the double line's right stroke, x 7.
+  assert_eq(path_of(draw.svg(draw.sheet_of("╟")), "1.5"), "M7 10l3 0")
+})
+
+test("svg: dashes, text and escaping", fn() {
+  let svg = draw.svg(draw.sheet_of("╌a\n╎<"))
+  assert_eq(find(lines(svg), fn(l) -> contains_text(l, "dasharray")),
+            "<path class=\"ln\" stroke-width=\"1.5\" stroke-dasharray=\"3 3\" d=\"M0 10h10M5 20v20\"/>")
+  assert(contains_text(svg, "<text x=\"15\" y=\"15\">a</text><text x=\"15\" y=\"35\">&lt;</text>"), svg)
+  assert_eq(path_of(svg, "1.5\" d"), nil)
+  let blank = draw.svg(draw.sheet(2, 1))
+  assert(not contains_text(blank, "<path") and not contains_text(blank, "<text"), blank)
+  assert(contains_text(draw.svg(draw.sheet_of("&\"")), ">&amp;</text><text x=\"15\" y=\"15\">&quot;</text>"))
+})
