@@ -300,12 +300,26 @@ best ending with `best` (`"THE END (the ship is safe"`).
   you can always waste time, never get it back.
 - Copies made for the search keep no undo history, so `step` doesn't save
   a snapshot every move.
-- The shortest ways beat the hints:
-  - The Keeper's Light: 12 moves, against the hints' 16.
-  - The Snowbound Wire: 15 moves, against 17 (pack the telegram without
-    picking up the capsule first).
-  - The Last Firing: 18 moves, against 19 (light the lamp where it
-    stands, without picking it up).
+- It only tries commands that can do something where you stand: exits
+  the room has, taking what's lying there, dropping what you carry.
+  Anything else is refused, and a refusal only wastes a move.
+- `solve_with(g, %{drops: false})` also leaves out dropping things, which
+  never helps in these games. It is what `--solve` uses. Each game is
+  then a search of a few hundred states, and all three run in the test
+  suite:
+
+  | Game | Shortest | Hints | States (no drops / full) |
+  |---|---|---|---|
+  | The Keeper's Light | 12 | 12 | 75 / 578 |
+  | The Snowbound Wire | 15 | 17 | 231 / 9,879 |
+  | The Last Firing | 18 | 19 | 418 / 23,106 |
+
+  A search without drops can find a win but can't prove there is none, so
+  proofs of `lost` still use the full search. The Snowbound Wire saves
+  two moves by packing the telegram without picking up the capsule first,
+  and The Last Firing saves one by lighting the lamp where it stands. The
+  solver also showed The Snowbound Wire's hints fetching the crowbar
+  before the corn next to it; reordered, they went from 21 moves to 17.
 - `tests/kiln/solve_test.kn` checks the solver, and uses it to check that
   the Keeper's Light's `lost` is exact: no win from a lost state, and a
   win from every state that isn't. The check runs on the boundary cases

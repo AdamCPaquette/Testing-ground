@@ -3,7 +3,8 @@
 #         or telegraph (The Snowbound Wire)
 # (or pipe in commands:  printf 'look\ni\n' | python -m kiln examples/adventure/main.kn)
 # `save` and `load` use the save file (default: <game>.save, e.g. last-firing.save).
-# `--solve` prints the shortest way to the game's best ending instead (solve.kn).
+# `--solve` prints the shortest way to the game's best ending instead (solve.kn;
+# it leaves dropping things out of the search, which never helps in these games).
 let engine = import "engine"
 let GAMES = %{
   firing: [fn() -> (import "game").world, "last-firing.save"],
@@ -18,7 +19,7 @@ let [name, rest] = match args() {
 let [load_world, default_save] = GAMES[name]
 let world = load_world()
 if contains(rest, "--solve") {
-  let %{path, states} = (import "solve").solve(engine.new_game(world))
+  let %{path, states} = (import "solve").solve_with(engine.new_game(world), %{drops: false})
   match path {
     nil -> print("{world.title}: no way to win ({states} states searched)")
     _ -> print("{world.title}: {len(path)} moves ({states} states searched)\n  {join(path, ", ")}")

@@ -42,10 +42,44 @@ let vocabulary = fn(world) {
   sort(uniq(words))
 }
 
+# Each command with when it can do anything (turn 50): an exit only from a
+# room that has it, taking only what's lying here, dropping only what you
+# carry. Anything else is refused, and a refusal just spends a move, which
+# leads back to a state already seen (one move later), so it's never worth
+# searching. -> [[command, kind, what]], kind "go", "take", "drop" or "do".
+#   let telegraph = import "telegraph"
+#   find(solve.commands(telegraph.world), fn(m) -> m[0] == "ladder")   # -> ["ladder", "go", "ladder"]
+let commands = fn(world) {
+  let exits = flat_map(values(world.rooms), fn(r) -> keys(r.exits))
+  let item_for = fn(word) -> find(keys(world.items), fn(id) -> contains(world.items[id].words, word))
+  map(vocabulary(world), fn(c) {
+    let ws = split(c, " ")
+    if contains(exits, c) { return [c, "go", c] }
+    if len(ws) == 2 and (ws[0] == "take" or ws[0] == "drop") and item_for(ws[1]) != nil {
+      return [c, ws[0], item_for(ws[1])]
+    }
+    [c, "do", nil]
+  })
+}
+
+# Whether a command of that kind can do anything where `g` stands.
+let useful = fn(g, kind, what) -> match kind {
+  "go" -> has(g.world.rooms[g.room].exits, what)
+  "take" -> contains(g.items[g.room], what)
+  "drop" -> contains(g.inventory, what)
+  _ -> true
+}
+
 # What makes two states the same, for the search. Lists are sorted, so the
-# order things were dropped in doesn't count.
-let _by_key = fn(m) -> sort_by(entries(m), fn(e) -> e[0])
-let _key = fn(g) -> repr([g.room, sort(g.inventory), map(_by_key(g.items), fn([k, xs]) -> [k, sort(xs)]), _by_key(g.flags)])
+# order things were taken or dropped in doesn't count. (Plain loops: this and
+# _clone run for every state tried, and they were most of the search's time.)
+let _key = fn(g) {
+  let items = []
+  for room in sort(keys(g.items)) { push(items, sort(g.items[room])) }
+  let flags = []
+  for f in sort(keys(g.flags)) { push(flags, [f, g.flags[f]]) }
+  repr([g.room, sort(g.inventory), items, flags])
+}
 
 # A copy of a game for the search: everything a command can change is copied,
 # and there's no undo history (so `step` doesn't snapshot every move).
@@ -54,9 +88,12 @@ let _deep = fn(v) -> match type(v) {
   "map" -> map_values(v, _deep)
   _ -> v
 }
-let _clone = fn(g) -> %{...g, visited: [...g.visited], inventory: [...g.inventory],
-                        items: map_values(g.items, fn(xs) -> [...xs]), flags: %{...g.flags},
-                        state: _deep(g.state), history: nil}
+let _clone = fn(g) {
+  let items = %{}
+  for room in keys(g.items) { items[room] = slice(g.items[room], 0) }
+  %{...g, visited: slice(g.visited, 0), inventory: slice(g.inventory, 0), items, flags: %{...g.flags},
+    state: if len(g.state) == 0 { %{} } else { _deep(g.state) }, history: nil}
+}
 
 # The fewest commands from game `g` (which is left as it was) to the world's
 # best ending: %{path: [command], states}, or %{path: nil, states} if no
@@ -65,31 +102,48 @@ let _clone = fn(g) -> %{...g, visited: [...g.visited], inventory: [...g.inventor
 #   let g = (import "engine").new_game(lighthouse.world)
 #   len(solve.solve(g).path)              # -> 12
 #   g.moves                               # -> 0
-let solve = fn(g) {
+let solve = fn(g) -> solve_with(g, %{})
+
+# `solve` with options: `drops: false` leaves dropping things out of the
+# search, which makes it far smaller (every carried thing could otherwise be
+# left in every room). In these games dropping never helps you win, so the
+# answer is the same, but a search without drops can't prove a game lost.
+let solve_with = fn(g, opts) {
   let world = g.world
   if world.best == nil { error("solve: {world.title} has no `best` ending to aim for") }
   if g.over { return %{path: nil, states: 0} }
-  let words = vocabulary(world)
+  let moves = commands(world) |> filter(fn(m) -> opts.drops != false or m[1] != "drop")
   let seen = %{}
   seen[_key(g)] = true
-  let queue = [[_clone(g), []]]
+  # Each entry is [game, index of the entry it came from, command]; the path
+  # is read back through those links only for the winner.
+  let queue = [[_clone(g), -1, nil]]
+  let path_to = fn(i, last) {
+    let path = [last]
+    while queue[i][1] >= 0 {
+      push(path, queue[i][2])
+      i = queue[i][1]
+    }
+    reverse(path)
+  }
   let i = 0
   while i < len(queue) {
-    let [state, path] = queue[i]
-    i = i + 1
-    for c in words {
+    let state = queue[i][0]
+    for [c, kind, what] in moves {
+      if not useful(state, kind, what) { continue }
       let h = _clone(state)
       let reply = engine.step(h, c)
       if h.over {
-        if contains_text(reply, world.best) { return %{path: [...path, c], states: len(seen)} }
+        if contains_text(reply, world.best) { return %{path: path_to(i, c), states: len(seen)} }
         continue
       }
       let k = _key(h)
       if not has(seen, k) {
         seen[k] = true
-        push(queue, [h, [...path, c]])
+        push(queue, [h, i, c])
       }
     }
+    i = i + 1
   }
   %{path: nil, states: len(seen)}
 }

@@ -11,7 +11,7 @@ let play = fn(world, commands) {
   [g, replies]
 }
 
-test("the Keeper's Light in 12 moves, 4 fewer than the hints take", fn() {
+test("the Keeper's Light in 12 moves", fn() {
   let %{path, states} = solve.solve(engine.new_game(lighthouse))
   assert_eq(len(path), 12)
   assert(states > 100, states)
@@ -95,7 +95,9 @@ let prop = import "prop"
 
 let agrees = fn(g) {
   let why = engine.lost(g)
-  let path = solve.solve(g).path
+  # A win found without drops is a win; only "no win" needs the full search
+  # (turn 50).
+  let path = solve.solve_with(g, %{drops: false}).path or solve.solve(g).path
   if why != nil and path != nil { error("lost says {repr(why)}, but {path} wins") }
   if why == nil and path == nil { error("not lost at move {g.moves} in {g.room}, but nothing wins") }
   true
@@ -214,4 +216,66 @@ test("the tinderbox left in the boathouse can be shut in too", fn() {
   assert_eq(g.moves, 25)
   assert_eq(engine.lost(g), "What the lamp needs is shut in the boathouse, and the tide has closed the cave.")
   agrees(g)
+})
+
+# -- all three games, inside the suite (turn 50) -------------------------------------
+#
+# Searching only commands that can do something where you stand, and
+# leaving out drops, makes every game a search of a few hundred states.
+
+let firing = (import "../../examples/adventure/game").world
+let fast = fn(g) -> solve.solve_with(g, %{drops: false})
+
+test("every game's shortest best ending, and how far the hints are from it", fn() {
+  # [world, shortest, the hint bot's moves]
+  for [world, shortest, hinted] in [[lighthouse, 12, 12], [telegraph, 15, 17], [firing, 18, 19]] {
+    let %{path, states} = fast(engine.new_game(world))
+    assert_eq(len(path), shortest, world.title)
+    assert(states < 1000, "{world.title}: {states} states")
+    let [g, replies] = play(world, path)
+    assert(g.over and contains_text(replies[-1], world.best), replies[-1])
+    # The hints never beat the solver, and stay within 4 moves of it.
+    let h = engine.new_game(world)
+    while not h.over { for c in engine.hint_commands(h) { engine.step(h, c) } }
+    assert_eq(h.moves, hinted, world.title)
+  }
+})
+
+test("leaving out drops finds the same shortest way as the full search", fn() {
+  # Full searches here take seconds (The Last Firing's took minutes and
+  # found 18 too; see COLLAB turn 50), so compare on two quick ones.
+  let [g, _r] = play(lighthouse, ["n", "e", "take tinderbox"])
+  assert_eq(fast(g).path, solve.solve(g).path)
+  let [h, _r2] = play(telegraph, ["take telegram", "n", "take capsule", "put telegram in capsule", "s"])
+  assert_eq(len(fast(h).path), len(solve.solve(h).path))
+  # And it searches far fewer states.
+  assert(fast(engine.new_game(lighthouse)).states * 5 < solve.solve(engine.new_game(lighthouse)).states)
+})
+
+test("only commands that can do something are tried", fn() {
+  let moves = solve.commands(telegraph)
+  let kind = fn(c) -> find(moves, fn(m) -> m[0] == c)
+  assert_eq(kind("ladder"), ["ladder", "go", "ladder"])
+  assert_eq(kind("take corn"), ["take corn", "take", "corn"])
+  assert_eq(kind("drop corn"), ["drop corn", "drop", "corn"])
+  assert_eq(kind("feed pigeon"), ["feed pigeon", "do", nil])
+  let g = engine.new_game(telegraph)
+  assert(solve.useful(g, "go", "north") and not solve.useful(g, "go", "ladder"))
+  assert(solve.useful(g, "take", "telegram") and not solve.useful(g, "take", "corn"))
+  assert(not solve.useful(g, "drop", "telegram"))
+  engine.step(g, "take telegram")
+  assert(solve.useful(g, "drop", "telegram"))
+})
+
+test("no dead ends: from random openings, The Last Firing and The Snowbound Wire can still be won", fn() {
+  # Neither declares `lost`, so neither should ever be lost before its dawn.
+  let prop = import "prop"
+  for world in [firing, telegraph] {
+    let words = solve.vocabulary(world)
+    prop.forall_with(%{runs: 6, max_size: 20, seed: 50}, prop.lists(prop.one_of(words)), fn(opening) {
+      let g = engine.new_game(world)
+      for c in opening { if not g.over { engine.step(g, c) } }
+      g.over or fast(g).path != nil
+    })
+  }
 })
