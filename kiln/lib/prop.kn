@@ -1,0 +1,222 @@
+# prop: property-based testing with shrinking. Written in Kiln.
+#
+#   let prop = import "prop"
+#   let %{ints, lists, forall, property} = import "prop"
+#
+#   # in a *_test.kn file:
+#   property("reverse twice is identity", lists(ints(-50, 50)), fn(xs) ->
+#     reverse(reverse(xs)) == xs)
+#
+#   forall(gen, fn(x) -> ...)        # raises if the property fails
+#
+# A property fails if it returns `false` or raises an error (so `assert_eq`
+# inside a property works). On failure, the input is *shrunk* to a minimal
+# counterexample, and the error reports the input, the original, and the seed:
+#
+#   property failed after 7 tests (seed 1)
+#     input:    [0, -1]           <- shrunk 9 times from [31, -12, 4, -40]
+#     reason:   returned false
+#
+# A generator is a map %{draw, shrink, view}. `draw(rng, size)` makes a raw
+# value, `shrink(raw)` lists smaller raw values to try, and `view(raw)` turns
+# raw into the value the property sees. Keeping raw and view apart is what lets
+# `map_gen`, `such_that` and `strings` shrink as well as the generators they
+# are built from. `size` grows from 1 to max_size over a run, so the first
+# tests are small.
+
+let random = import "random"
+
+let _id = fn(x) -> x
+let _gen = fn(draw, shrink) -> %{draw, shrink, view: _id}
+let _half = fn(d) -> if d >= 0 { floor(d / 2) } else { -floor(-d / 2) }   # toward zero
+let _show = fn(v) -> slice(str([v]), 1, -1)                                # strings quoted
+
+# Shrink an integer toward `target`: target itself, then halfway, a quarter ...
+let _shrink_int = fn(x, target) {
+  let out = []
+  if x != target { push(out, target) }
+  let step = _half(x - target)
+  while step != 0 {
+    if x - step != target { push(out, x - step) }
+    step = _half(step)
+  }
+  if x - target > 1 { push(out, x - 1) }
+  if x - target < -1 { push(out, x + 1) }
+  out
+}
+
+# -- generators ---------------------------------------------------------------
+
+# Integers in [lo, hi], shrinking toward 0 (or the bound nearest 0). Small
+# sizes stay near that target; by size 100 the whole range is in play.
+let ints = fn(lo, hi) {
+  let target = if lo > 0 { lo } else if hi < 0 { hi } else { 0 }
+  let draw = fn(r, size) {
+    let radius = max([size, floor((hi - lo) * size / 100)])
+    random.int(r, max([lo, target - radius]), min([hi, target + radius]))
+  }
+  _gen(draw, fn(x) -> _shrink_int(x, target))
+}
+
+# Floats in [lo, hi), shrinking toward the whole number nearest 0, then to whole numbers.
+let floats = fn(lo, hi) {
+  let target = if lo > 0 { lo } else if hi < 0 { hi } else { 0 }
+  _gen(fn(r, _size) -> lo + random.float(r) * (hi - lo),
+       fn(x) -> filter(uniq([target, round(x), round(x, 1)]), fn(c) -> c != x and c >= lo and c < hi))
+}
+
+let bools = _gen(fn(r, _size) -> random.bool(r), fn(b) -> if b { [false] } else { [] })
+
+let constant = fn(v) -> _gen(fn(_r, _size) -> v, fn(_v) -> [])
+
+# One of a list of values, shrinking toward the earlier ones.
+let one_of = fn(xs) -> %{
+  draw: fn(r, _size) -> random.int(r, 0, len(xs) - 1),
+  shrink: fn(i) -> range(i),
+  view: fn(i) -> xs[i],
+}
+
+# Lists of `g` values, up to `size` long (and never more than 100).
+let lists = fn(g) -> %{
+  draw: fn(r, size) -> map(range(random.int(r, 0, min([size, 100]))), fn(_i) -> g.draw(r, size)),
+  shrink: fn(raw) {
+    let n = len(raw)
+    let out = []
+    if n == 0 { return out }
+    push(out, [])
+    if n > 1 {
+      push(out, slice(raw, floor(n / 2)))          # drop the first half
+      push(out, slice(raw, 0, floor(n / 2)))       # drop the second half
+    }
+    for i in range(n) {                             # drop one element
+      push(out, [...slice(raw, 0, i), ...slice(raw, i + 1)])
+    }
+    for i in range(n) {                             # shrink one element
+      for smaller in g.shrink(raw[i]) {
+        let copy = [...raw]
+        copy[i] = smaller
+        push(out, copy)
+      }
+    }
+    out
+  },
+  view: fn(raw) -> map(raw, g.view),
+}
+
+# A fixed-length list, one value from each generator: tuple([ints(0, 9), bools]).
+let tuple = fn(gs) -> %{
+  draw: fn(r, size) -> map(gs, fn(g) -> g.draw(r, size)),
+  shrink: fn(raw) {
+    let out = []
+    for [i, g] in enumerate(gs) {
+      for smaller in g.shrink(raw[i]) {
+        let copy = [...raw]
+        copy[i] = smaller
+        push(out, copy)
+      }
+    }
+    out
+  },
+  view: fn(raw) -> map(enumerate(gs), fn([i, g]) -> g.view(raw[i])),
+}
+
+# A map with a generated value per key: record(%{name: strings(), age: ints(0, 120)}).
+let record = fn(spec) {
+  let names = keys(spec)
+  let t = tuple(map(names, fn(k) -> spec[k]))
+  map_gen(t, fn(vals) -> from_entries(zip(names, vals)))
+}
+
+# Transform generated values; shrinking still works on the originals.
+let map_gen = fn(g, f) -> %{draw: g.draw, shrink: g.shrink, view: fn(raw) -> f(g.view(raw))}
+
+# Only values satisfying `pred` (gives up after 1000 rejected draws in a row).
+let such_that = fn(g, pred) -> %{
+  draw: fn(r, size) {
+    for _try in range(1000) {
+      let raw = g.draw(r, size)
+      if pred(g.view(raw)) { return raw }
+    }
+    error("prop.such_that: no value satisfied the predicate in 1000 tries")
+  },
+  shrink: fn(raw) -> filter(g.shrink(raw), fn(c) -> pred(g.view(c))),
+  view: g.view,
+}
+
+let _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789 "
+let strings_of = fn(alphabet) -> map_gen(lists(one_of(chars(alphabet))), fn(cs) -> join(cs, ""))
+let strings = fn() -> strings_of(_ALPHABET)
+
+# -- running properties -------------------------------------------------------
+
+let _DEFAULTS = %{runs: 100, seed: 1, max_size: 100, max_shrinks: 1000}
+
+# Why `prop` rejects `value`, or nil if it holds.
+let _failure = fn(prop, value) -> match try(prop, value) {
+  %{ok: false} -> "returned false"
+  %{ok: _} -> nil
+  %{err} -> "raised: {err}"
+}
+
+# Greedy shrinking: take the first smaller input that still fails; repeat.
+let _shrink = fn(g, prop, raw, reason, limit) {
+  let steps = 0
+  let progress = true
+  while progress and steps < limit {
+    progress = false
+    for cand in g.shrink(raw) {
+      let why = _failure(prop, g.view(cand))
+      if why != nil {
+        raw = cand
+        reason = why
+        steps = steps + 1
+        progress = true
+        break
+      }
+    }
+  }
+  %{raw, reason, steps}
+}
+
+# Run a property; never raises. Returns %{ok: true, runs} or
+# %{ok: false, input, original, reason, shrinks, tests, seed}.
+let check = fn(g, prop, opts) {
+  let o = %{..._DEFAULTS, ...opts}
+  let r = random.rng(o.seed)
+  for i in range(o.runs) {
+    let size = 1 + floor(i * o.max_size / o.runs)
+    let raw = g.draw(r, size)
+    let why = _failure(prop, g.view(raw))
+    if why != nil {
+      let small = _shrink(g, prop, raw, why, o.max_shrinks)
+      return %{ok: false, input: g.view(small.raw), original: g.view(raw),
+               reason: small.reason, shrinks: small.steps, tests: i + 1, seed: o.seed}
+    }
+  }
+  %{ok: true, runs: o.runs}
+}
+
+let report = fn(res) {
+  let note = if res.shrinks == 0 { "" } else {
+    "   <- shrunk {res.shrinks} time{if res.shrinks == 1 { "" } else { "s" }} from {_show(res.original)}"
+  }
+  "property failed after {res.tests} test{if res.tests == 1 { "" } else { "s" }} (seed {res.seed})\n" +
+  "  input:    {_show(res.input)}{note}\n" +
+  "  reason:   {res.reason}"
+}
+
+let forall_with = fn(opts, g, prop) -> match check(g, prop, opts) {
+  %{ok: true} -> true
+  res -> error(report(res))
+}
+
+let forall = fn(g, prop) -> forall_with(%{}, g, prop)
+
+# Register a property as a test for `python -m kiln test`.
+let property = fn(name, g, prop) -> test(name, fn() -> forall(g, prop))
+
+# A few example values, for exploring a generator in the REPL.
+let sample = fn(g, n) {
+  let r = random.rng(7)
+  map(range(n), fn(i) -> g.view(g.draw(r, 1 + i * 10)))
+}

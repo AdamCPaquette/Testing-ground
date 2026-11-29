@@ -1,0 +1,73 @@
+# random: seeded, reproducible pseudo-random numbers. Written in Kiln.
+#
+#   let random = import "random"
+#   let r = random.rng(42)          # a generator is a small map holding its state
+#   random.int(r, 1, 6)             # a die roll; r advances in place
+#   random.float(r)                 # in [0, 1)
+#   random.choice(r, ["a", "b"])    # one item
+#   random.shuffle(r, xs)           # a shuffled copy
+#   random.split(r)                 # an independent generator derived from r
+#
+# The same seed always gives the same sequence, on every machine, so a failing
+# property test can be replayed exactly. Not for cryptography.
+#
+# Algorithm: a 64-bit linear congruential generator (Knuth's MMIX constants),
+# returning the high 32 bits of the state, which are the well-mixed ones.
+
+let _M = 18446744073709551616       # 2^64
+let _A = 6364136223846793005
+let _C = 1442695040888963407
+let _HI = 4294967296                # 2^32
+
+let rng = fn(seed) {
+  if type(seed) != "number" or floor(seed) != seed {
+    error("random.rng: seed must be an integer, got {seed}")
+  }
+  let r = %{state: 0}
+  r.state = (seed * 2654435761 + _C) % _M    # spread small seeds apart
+  next(r)
+  r
+}
+
+# The next raw value: an integer in [0, 2^32).
+let next = fn(r) {
+  r.state = (_A * r.state + _C) % _M
+  (r.state - r.state % _HI) / _HI           # exact integer division
+}
+
+# An integer in [lo, hi], both inclusive.
+let int = fn(r, lo, hi) {
+  if hi < lo { error("random.int: empty range {lo}..{hi}") }
+  let span = hi - lo + 1
+  if span <= _HI {
+    lo + next(r) % span
+  } else {
+    lo + (next(r) * _HI + next(r)) % span   # wide ranges take two draws
+  }
+}
+
+let float = fn(r) -> next(r) / _HI
+
+let bool = fn(r) -> next(r) % 2 == 0
+
+let choice = fn(r, xs) {
+  if len(xs) == 0 { error("random.choice: empty list") }
+  xs[int(r, 0, len(xs) - 1)]
+}
+
+# Fisher-Yates on a copy.
+let shuffle = fn(r, xs) {
+  let out = [...xs]
+  let i = len(out) - 1
+  while i > 0 {
+    let j = int(r, 0, i)
+    let t = out[i]
+    out[i] = out[j]
+    out[j] = t
+    i = i - 1
+  }
+  out
+}
+
+# A new generator seeded from this one, so one stream can't disturb another.
+let split = fn(r) -> rng(next(r))

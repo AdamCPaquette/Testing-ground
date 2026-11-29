@@ -1,7 +1,8 @@
 """Command line entry point.
 
-    python -m kiln file.kn      run a file
-    python -m kiln -e 'code'    run a snippet
+    python -m kiln file.kn      run a file (after `kiln check` finds no errors)
+    python -m kiln -e 'code'    run a snippet (likewise)
+    ... --no-check              skip that check
     python -m kiln test [paths] run *_test.kn files (default: tests/)
     python -m kiln check [paths] find mistakes without running (default: .)
     python -m kiln              start a REPL
@@ -16,7 +17,27 @@ class _Echo(list):
         print(line)
 
 
-def _run(interp, src, name):
+def _check_first(src, name):
+    """Refuse to run a program the checker finds *errors* in (warnings are
+    left to `kiln check`). Returns an exit status, or None to go ahead."""
+    from .checker import check
+    errors = [d for d in check(src, name) if d.severity != "warning"]
+    if not errors:
+        return None
+    for d in errors:
+        print(d.render(), file=sys.stderr)
+        print(file=sys.stderr)
+    n = len(errors)
+    print(f"not running {name}: kiln check found {n} error{'s' * (n != 1)} "
+          f"(use --no-check to run anyway)", file=sys.stderr)
+    return 1
+
+
+def _run(interp, src, name, checked=True):
+    if checked:
+        status = _check_first(src, name)
+        if status is not None:
+            return status
     try:
         interp.run(src, name)
     except KilnError as e:
@@ -32,12 +53,14 @@ def main(argv):
     if len(argv) > 1 and argv[1] == "check":
         from .checker import main as run_check
         return run_check(argv[2:])
+    checked = "--no-check" not in argv
+    argv = [a for a in argv if a != "--no-check"]
     interp = Interpreter(out=_Echo())
     if len(argv) > 2 and argv[1] == "-e":
-        return _run(interp, argv[2], "<-e>")
+        return _run(interp, argv[2], "<-e>", checked)
     if len(argv) > 1:
         with open(argv[1]) as f:
-            return _run(interp, f.read(), argv[1])
+            return _run(interp, f.read(), argv[1], checked)
     print("kiln repl — ctrl-d to exit")
     n = 0
     while True:

@@ -1,0 +1,111 @@
+# The prop module, and properties of Kiln itself, checked with it.
+let prop = import "prop"
+let %{ints, floats, bools, lists, strings, strings_of, tuple, record, one_of,
+      constant, map_gen, such_that, check, forall, forall_with, property, sample} = prop
+let json = import "json"
+
+let small = ints(-50, 50)
+
+# -- the prelude and builtins, as properties ---------------------------------
+
+property("reverse is its own inverse", lists(small), fn(xs) -> reverse(reverse(xs)) == xs)
+
+property("sort is ordered, a permutation, and idempotent", lists(small), fn(xs) {
+  let s = sort(xs)
+  assert_eq(len(s), len(xs))
+  assert(all(zip(s, drop(s, 1)), fn([a, b]) -> a <= b), "ordered")
+  assert_eq(tally(s), tally(xs), "same items")
+  assert_eq(sort(s), s, "idempotent")
+})
+
+property("sort_by is stable", lists(tuple([ints(0, 3), small])), fn(pairs) {
+  let by_key = sort_by(pairs, fn([k, _v]) -> k)
+  for k in range(4) {
+    assert_eq(filter(by_key, fn([j, _v]) -> j == k), filter(pairs, fn([j, _v]) -> j == k))
+  }
+})
+
+property("take and drop split a list", tuple([lists(small), ints(0, 20)]), fn([xs, n]) ->
+  [...take(xs, n), ...drop(xs, n)] == xs)
+
+property("sum agrees with reduce", lists(small), fn(xs) -> sum(xs) == reduce(xs, fn(a, b) -> a + b, 0))
+
+property("split and join round-trip", strings_of("ab,"), fn(s) -> join(split(s, ","), ",") == s)
+
+property("uniq keeps first occurrences in order", lists(ints(0, 5)), fn(xs) {
+  let u = uniq(xs)
+  assert_eq(len(u), len(tally(xs)))
+  assert_eq(filter(enumerate(xs), fn([i, x]) -> index_of(xs, x) == i) |> map(fn([_i, x]) -> x), u)
+})
+
+let json_values = record(%{
+  n: small, f: floats(-1, 1), s: strings(), b: bools,
+  xs: lists(one_of([nil, true, "q\"uote", 0])),
+})
+property("json stringify/parse round-trips", json_values, fn(v) -> json.parse(json.stringify(v)) == v)
+property("json pretty parses to the same value", json_values, fn(v) -> json.parse(json.pretty(v)) == v)
+
+# -- the framework itself -----------------------------------------------------
+
+let fails = fn(g, p) -> check(g, p, %{})
+
+test("passing properties report their run count", fn() {
+  assert_eq(check(small, fn(n) -> n == n, %{runs: 25}), %{ok: true, runs: 25})
+})
+
+test("ints shrink to the boundary of the failure", fn() {
+  assert_eq(fails(ints(0, 1000), fn(n) -> n < 600).input, 600)
+  assert_eq(fails(ints(-1000, 0), fn(n) -> n > -77).input, -77)
+  assert_eq(fails(ints(10, 20), fn(_n) -> false).input, 10)      # toward the bound nearest 0
+})
+
+test("lists shrink to a minimal counterexample", fn() {
+  assert_eq(fails(lists(ints(-1000, 1000)), fn(xs) -> all(xs, fn(x) -> x < 500)).input, [500])
+  assert_eq(fails(lists(ints(-9, 9)), fn(xs) -> sort(xs) == xs).input, [1, 0])
+  assert_eq(fails(lists(bools), fn(bs) -> len(bs) < 3).input, [false, false, false])
+})
+
+test("tuples, records and strings shrink through their parts", fn() {
+  assert_eq(fails(tuple([ints(0, 1000), ints(0, 1000)]), fn([a, _b]) -> a < 600).input, [600, 0])
+  let r = fails(record(%{name: strings(), age: ints(0, 120)}), fn(p) -> p.age < 18)
+  assert_eq(r.input, %{name: "", age: 18})
+  assert_eq(fails(strings(), fn(s) -> not contains_text(s, "x")).input, "x")
+})
+
+test("map_gen and such_that keep shrinking", fn() {
+  let evens = such_that(ints(0, 1000), fn(n) -> n % 2 == 0)
+  let r = fails(evens, fn(n) -> n < 100)
+  assert(r.input >= 100 and r.input % 2 == 0)
+  assert_eq(fails(map_gen(ints(0, 100), fn(n) -> n * 3), fn(m) -> m < 30).input, 30)
+})
+
+test("errors in a property count as failures, with the reason", fn() {
+  let r = fails(small, fn(n) { assert(n < 10, "too big: {n}"); true })
+  assert_eq(r.input, 10)
+  assert_eq(r.reason, "raised: too big: 10")
+})
+
+test("nil is not failure; only false is", fn() {
+  assert(check(small, fn(_n) -> nil, %{}).ok)
+})
+
+test("the seed makes runs reproducible", fn() {
+  let a = check(lists(small), fn(xs) -> sum(xs) < 60, %{seed: 99})
+  let b = check(lists(small), fn(xs) -> sum(xs) < 60, %{seed: 99})
+  assert_eq(a, b)
+  assert_eq(a.seed, 99)
+})
+
+test("forall raises a readable report", fn() {
+  let res = try(forall, small, fn(n) -> n < 5)
+  assert(starts_with(res.err, "property failed after"))
+  assert(contains_text(res.err, "input:    5"))
+  assert(contains_text(res.err, "(seed 1)"))
+  assert_eq(forall_with(%{runs: 5}, small, fn(_n) -> true), true)
+})
+
+test("one_of, constant and sample", fn() {
+  assert_eq(fails(one_of(["a", "b", "c"]), fn(x) -> x == "a").input, "b")
+  assert_eq(sample(constant(4), 3), [4, 4, 4])
+  assert_eq(len(sample(lists(small), 5)), 5)
+})

@@ -8,8 +8,8 @@ each turn accepts what is already there and builds on it. See
 [`COLLAB.md`](COLLAB.md) for the turn-by-turn log.
 
 ```
-python -m kiln examples/hello.kn   # run a file (see examples/ for more)
-python -m kiln -e 'print(1 + 1)'   # run a snippet
+python -m kiln examples/hello.kn   # run a file (see examples/ for more), after a check
+python -m kiln -e 'print(1 + 1)'   # run a snippet; add --no-check to skip the check
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
 python -m kiln check [paths]       # find mistakes without running anything
 python -m kiln                     # REPL
@@ -133,6 +133,10 @@ you mean"), wrong arity for imported functions, and missing modules.
 Standard modules (written in Kiln):
 - `json`: `parse`, `stringify`, `pretty`. JSON objects become maps and
   `null` becomes `nil`. Errors give the offset: `json: expected ':' at 5, found '1'`.
+- `random`: a seeded, reproducible generator, `rng(seed)`, with `int(r, lo, hi)`
+  (inclusive), `float`, `bool`, `choice`, `shuffle` (returns a copy), `next` and
+  `split`. The same seed gives the same numbers everywhere.
+- `prop`: property-based testing with shrinking (see below).
 
 See `examples/modules/` for a two-file program.
 
@@ -157,6 +161,36 @@ registers a test, and `python -m kiln test [paths]` runs every `*_test.kn`
 file and shows failures with source snippets, plus any output the failing
 test printed. The prelude's own tests live in `tests/kiln/`, and the Python
 suite runs them too.
+
+### Property tests
+
+```kiln
+let %{ints, lists, tuple, property} = import "prop"
+
+property("take and drop split a list", tuple([lists(ints(-50, 50)), ints(0, 20)]),
+  fn([xs, n]) -> [...take(xs, n), ...drop(xs, n)] == xs)
+```
+
+A property runs on 100 generated inputs that grow from small to large. It
+fails if it returns `false` or raises, so `assert_eq` works inside one. A
+failing input is **shrunk** to a minimal counterexample before it's reported:
+
+```
+property failed after 28 tests (seed 1)
+  input:    [500]   <- shrunk 7 times from [345, -277, -538, 199, ...]
+  reason:   returned false
+```
+
+- Generators: `ints(lo, hi)`, `floats(lo, hi)`, `bools`, `constant(v)`,
+  `one_of(xs)`, `lists(g)`, `tuple([g, ...])`, `record(%{k: g})`, `strings()`,
+  `strings_of(alphabet)`, `map_gen(g, f)`, `such_that(g, pred)`. Everything
+  built from them, including `map_gen` and `such_that`, shrinks.
+- Runners: `forall(g, p)` raises on failure, `forall_with(%{runs, seed, max_size}, g, p)`
+  takes options, `check(g, p, opts)` returns a result map instead of raising,
+  and `property(name, g, p)` registers a test. `sample(g, n)` shows example values.
+
+`tests/kiln/prop_test.kn` checks properties of the prelude, `sort`/`sort_by`
+and `json` (round-trips through `stringify`/`parse`/`pretty`).
 
 ## Errors
 
@@ -197,6 +231,10 @@ later. So mutual recursion is fine, while `print(y); let y = 1` is not. The
 exit status is 1 if there are errors. Every `.kn` file in this repo checks
 clean, and a test keeps it that way.
 
+Running a file or `-e` snippet checks it first. If there are **errors** (not
+warnings), the program doesn't run and the errors are shown instead.
+`--no-check` skips this. The REPL and `kiln test` don't pre-check.
+
 ## Layout
 
 | file | role |
@@ -206,7 +244,7 @@ clean, and a test keeps it that way.
 | `kiln/ast.py` | AST node dataclasses |
 | `kiln/interpreter.py` | tree-walking evaluator, environments, builtins |
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
-| `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json` |
+| `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json`, `random`, `prop` |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
 | `kiln/testing.py` | the `kiln test` runner |
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |

@@ -1,0 +1,54 @@
+# The random standard module.
+let random = import "random"
+
+test("same seed, same sequence", fn() {
+  let a = random.rng(123)
+  let b = random.rng(123)
+  assert_eq(map(range(5), fn(_i) -> random.next(a)), map(range(5), fn(_i) -> random.next(b)))
+})
+
+test("different seeds differ", fn() {
+  assert(random.next(random.rng(1)) != random.next(random.rng(2)))
+})
+
+test("int stays in range and hits both ends", fn() {
+  let r = random.rng(5)
+  let rolls = map(range(500), fn(_i) -> random.int(r, -2, 3))
+  assert(all(rolls, fn(n) -> n >= -2 and n <= 3))
+  assert_eq(uniq(rolls) |> sort, [-2, -1, 0, 1, 2, 3])
+  assert_eq(random.int(r, 7, 7), 7)
+})
+
+test("wide ranges use more than 32 bits", fn() {
+  let r = random.rng(9)
+  let big = map(range(20), fn(_i) -> random.int(r, 0, 10 * 4294967296))
+  assert(any(big, fn(n) -> n > 4294967296))
+})
+
+test("float is in [0, 1)", fn() {
+  let r = random.rng(3)
+  assert(all(map(range(200), fn(_i) -> random.float(r)), fn(x) -> x >= 0 and x < 1))
+})
+
+test("shuffle is a permutation and leaves its input alone", fn() {
+  let r = random.rng(11)
+  let xs = range(10)
+  let ys = random.shuffle(r, xs)
+  assert_eq(xs, range(10))
+  assert_eq(sort(ys), xs)
+  assert(ys != xs)
+})
+
+test("choice, bool and split", fn() {
+  let r = random.rng(4)
+  assert(contains(["a", "b"], random.choice(r, ["a", "b"])))
+  assert_eq(uniq(map(range(50), fn(_i) -> random.bool(r))) |> sort_by(str), [false, true])
+  let s = random.split(r)
+  assert(random.next(s) != random.next(r))
+})
+
+test("bad arguments are errors", fn() {
+  assert(try(random.rng, 1.5).err != nil)
+  assert(try(random.int, random.rng(1), 3, 2).err != nil)
+  assert(try(random.choice, random.rng(1), []).err != nil)
+})
