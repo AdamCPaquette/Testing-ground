@@ -1,0 +1,21 @@
+# Modules: run with  python -m kiln examples/modules/main.kn
+#
+# `import "geometry"` finds geometry.kn next to this file; `import "json"`
+# falls back to the standard modules in kiln/lib/. A module runs once and
+# its exports come back as a map, so destructuring picks out names, and
+# strict map patterns make a misspelt import fail loudly.
+
+let %{describe, area} = import "geometry"
+let json = import "json"
+
+let shapes = json.parse("[
+  \{\"kind\": \"circle\", \"r\": 1.5\},
+  \{\"kind\": \"rect\", \"w\": 3, \"h\": 4\},
+  \{\"kind\": \"square\", \"side\": 2\}
+]")
+
+for s in shapes { print(describe(s)) }
+
+let biggest = shapes |> sort_by(area) |> reverse
+print("largest first:", json.stringify(biggest |> map(fn(s) -> s.kind)))
+print(json.pretty(%{total_area: round(shapes |> map(area) |> sum), count: len(shapes)}))

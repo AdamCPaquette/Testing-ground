@@ -13,6 +13,26 @@ MAX_DEPTH = 2_000
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 30_000))
 
 _PRELUDE_PATH = os.path.join(os.path.dirname(__file__), "prelude.kn")
+LIB_DIR = os.path.join(os.path.dirname(__file__), "lib")     # standard modules, e.g. import "json"
+
+
+def resolve_module(path, importer_file):
+    """Find a module file: relative to the importing file, then in kiln/lib.
+
+    Returns an absolute path, or None. ".kn" is added when there's no extension.
+    """
+    if not os.path.splitext(path)[1]:
+        path += ".kn"
+    base = os.path.dirname(importer_file) if importer_file and not importer_file.startswith("<") else os.getcwd()
+    for candidate in (os.path.join(base, path), os.path.join(LIB_DIR, path)):
+        if os.path.isfile(candidate):
+            return os.path.realpath(candidate)
+    return None
+
+
+def module_exports(env):
+    """A module's exports: its top-level names, minus `_private` ones."""
+    return {k: v for k, v in env.vars.items() if not k.startswith("_")}
 _prelude_ast = None
 
 
@@ -143,7 +163,7 @@ def _show_key(k):
     return f"[{repr_(k)}]"
 
 
-_REPR_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "{": "\\{", "}": "\\}"}
+_REPR_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r", "\0": "\\0", "{": "\\{", "}": "\\}"}
 
 
 def repr_(v):
@@ -244,6 +264,8 @@ class Interpreter:
     def __init__(self, out=None):
         self.depth = 0
         self.tests = []      # (name, fn) registered by test(); see kiln.testing
+        self.modules = {}    # realpath -> exports map (each module runs once)
+        self.loading = []    # realpaths currently being imported, for cycle errors
         self.output = [] if out is None else out
         # Builtins and the Kiln-written prelude live in an outer scope, so a
         # user's top-level `let map = ...` shadows rather than clobbers them.
@@ -293,6 +315,25 @@ class Interpreter:
             if need("string", "split", sep) == "":
                 return list(s)
             return s.split(sep)
+
+        def slice_(xs, start, end=None):
+            """xs[start:end] for lists and strings; negative indexes count from the end."""
+            if not isinstance(xs, (list, str)):
+                raise KilnRuntimeError(f"slice() expects a list or string, got {type_name(xs)}")
+            for v in (start, end):
+                if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                    raise KilnRuntimeError(f"slice() indexes must be integers, got {repr_(v)}")
+            return xs[start:end]
+
+        def ord_(c):
+            if not (isinstance(c, str) and len(c) == 1):
+                raise KilnRuntimeError(f"ord() expects one character, got {repr_(c)}")
+            return ord(c)
+
+        def chr_(n):
+            if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < 0x110000:
+                raise KilnRuntimeError(f"chr() expects a code point, got {repr_(n)}")
+            return chr(n)
 
         def num(s):
             """Parse a number from a string; nil if it isn't one."""
@@ -386,6 +427,7 @@ class Interpreter:
             "test": test,
             # strings
             "split": split, "num": num,
+            "ord": ord_, "chr": chr_, "slice": slice_,
             "upper": text("upper", str.upper), "lower": text("lower", str.lower),
             "trim": text("trim", str.strip),
             "starts_with": text("starts_with", str.startswith),
@@ -413,12 +455,20 @@ class Interpreter:
 
     def run(self, src, file="<input>"):
         self.depth = 0
+        # A script that is a real file counts as "being imported", so a module
+        # importing it back reports a cycle instead of running it twice.
+        me = os.path.realpath(file) if os.path.isfile(file) else None
+        if me:
+            self.loading.append(me)
         try:
             return self.eval_Block(parse(src, file), self.globals, new_scope=False)
         except (_BreakSignal, _ContinueSignal) as sig:
             raise _stray(sig) from None
         except _ReturnSignal as r:   # top-level return ends the program
             return r.value
+        finally:
+            if me:
+                self.loading.remove(me)
 
     # -- evaluation ------------------------------------------------------
     def eval(self, node, env):
@@ -613,6 +663,33 @@ class Interpreter:
             callee, args = self.eval(n.target, env), [value]
         return self.call(callee, args, n.line)
 
+    def eval_Import(self, n, env):
+        importer = getattr(n.line, "file", None)
+        path = resolve_module(n.path, importer)
+        if path is None:
+            raise KilnRuntimeError.at(n.line, f"cannot find module \"{n.path}\"")
+        if path in self.modules:
+            return self.modules[path]
+        if path in self.loading:
+            cycle = self.loading[self.loading.index(path):] + [path]
+            names = " -> ".join(os.path.relpath(p) for p in cycle)
+            raise KilnRuntimeError.at(n.line, f"import cycle: {names}")
+        with open(path) as f:
+            src = f.read()
+        module_env = Env(self.builtins)       # a module sees builtins + prelude, not our globals
+        self.loading.append(path)
+        try:
+            self.eval_Block(parse(src, os.path.relpath(path)), module_env, new_scope=False)
+        except _ReturnSignal:
+            pass                              # a top-level return just ends the module early
+        except KilnError as e:
+            e.trace.append(Frame(f"import \"{n.path}\"", n.line))
+            raise
+        finally:
+            self.loading.pop()
+        self.modules[path] = exports = module_exports(module_env)
+        return exports
+
     def eval_FnLit(self, n, env):
         fn = Function(n, env, self)
         return fn
@@ -644,10 +721,26 @@ class Interpreter:
             raise
         except TypeError as e:
             if isinstance(callee, Builtin):
-                raise KilnRuntimeError.at(line, f"{callee.name}(): {e}") from None
+                raise KilnRuntimeError.at(line, _builtin_type_error(callee, args, e)) from None
             raise
         finally:
             self.depth -= 1
+
+
+def _builtin_type_error(b, args, e):
+    """Turn Python's TypeError into Kiln wording; arity mismatches get a clean message."""
+    import inspect
+    try:
+        inspect.signature(b.func).bind(*args)
+    except TypeError:
+        try:
+            ps = inspect.signature(b.func).parameters.values()
+            lo = sum(1 for p in ps if p.default is p.empty)
+            want = str(lo) if lo == len(ps) else f"{lo} to {len(ps)}"
+            return f"{b.name}() takes {want} arg{'s' * (want != '1')}, got {len(args)}"
+        except (TypeError, ValueError):
+            pass
+    return f"{b.name}(): {e}"
 
 
 def error_value(e):

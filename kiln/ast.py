@@ -78,3 +78,5 @@ class Match: subject: object; arms: list; line: int = 0
 # -- turn 6: string interpolation -------------------------------------------
 @dataclass
 class Template: parts: list; line: int = 0   # [str | expr node], joined with str()
+@dataclass
+class Import: path: str; line: int = 0      # import "lib.kn" -> map of the module's exports

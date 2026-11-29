@@ -96,7 +96,10 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   - strings: `split upper lower trim starts_with ends_with replace repeat index_of num`.
     `split(s)` splits on whitespace and `split(s, "")` into characters.
     `index_of` also works on lists, and both return `nil` when the item is absent.
-    `num("4.5")` parses a number, or gives `nil`.
+    `num("4.5")` parses a number, or gives `nil`. `ord("A")` / `chr(65)` convert
+    characters and code points.
+  - `slice(xs, start, end?)` for lists and strings, negative indexes from the end.
+  - errors and tests: `error try assert assert_eq test` (see below).
   - numbers: `abs floor ceil round sqrt`. `round(x, digits)` is optional-digits.
   - ordering: `sort sort_by`. These are stable and return a new list. Keys are
     numbers, strings, or lists of those, so `sort_by(ps, fn(p) -> [-p.age, p.name])`
@@ -107,6 +110,31 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   pad_left pad_right`. All take
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
+
+## Modules
+
+```kiln
+let %{describe, area} = import "geometry"    # geometry.kn, next to this file
+let json = import "json"                     # falls back to kiln/lib/json.kn
+json.stringify(%{shapes: 3})
+```
+
+`import "path"` runs a file once per interpreter and evaluates to a map of
+its top-level `let`s. Names starting with `_` stay private. Paths resolve
+relative to the importing file, then against the standard modules in
+`kiln/lib/`, and `.kn` is optional. A module sees builtins and the prelude
+but not the importer's globals. Import cycles are an error that shows the
+chain (`a.kn -> b.kn -> a.kn`), and errors inside a module show an
+`import "..."` frame in the call stack. Because map patterns are strict, a
+misspelt destructured import fails at runtime, and `kiln check` catches it
+first: it reads the imported module and reports unknown exports (with "did
+you mean"), wrong arity for imported functions, and missing modules.
+
+Standard modules (written in Kiln):
+- `json`: `parse`, `stringify`, `pretty`. JSON objects become maps and
+  `null` becomes `nil`. Errors give the offset: `json: expected ':' at 5, found '1'`.
+
+See `examples/modules/` for a two-file program.
 
 ## Errors as values, and tests in Kiln
 
@@ -178,6 +206,7 @@ clean, and a test keeps it that way.
 | `kiln/ast.py` | AST node dataclasses |
 | `kiln/interpreter.py` | tree-walking evaluator, environments, builtins |
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
+| `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json` |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
 | `kiln/testing.py` | the `kiln test` runner |
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |

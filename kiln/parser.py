@@ -1,4 +1,4 @@
-"""Recursive-descent parser. Everything is an expression; blocks yield their last value.
+r"""Recursive-descent parser. Everything is an expression; blocks yield their last value.
 
 Grammar sketch (lowest to highest precedence):
     program    := stmt* EOF
@@ -254,6 +254,12 @@ class Parser:
             return self.jump(t)
         if self.match("KW", "match"):
             return self.match_rest(t.line)
+        if self.match("KW", "import"):
+            path = self.peek()
+            if path.kind != "STR":
+                raise KilnSyntaxError.at(path.line, "import needs a plain string path, like import \"lib.kn\"")
+            self.pos += 1
+            return A.Import(path.value, t.line)
         if self.match("KW", "fn"):
             return self.fn_rest()
         raise KilnSyntaxError.at(t.line, f"unexpected {t.value!r}")

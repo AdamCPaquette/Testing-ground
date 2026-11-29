@@ -1,0 +1,17 @@
+# A local module: every top-level `let` is exported, except `_private` names.
+
+let _square = fn(x) -> x * x
+
+let area = fn(shape) -> match shape {
+  %{kind: "circle", r} -> 3.14159 * _square(r)
+  %{kind: "rect", w, h} -> w * h
+  %{kind: "square", side} -> _square(side)
+}
+
+let perimeter = fn(shape) -> match shape {
+  %{kind: "circle", r} -> 2 * 3.14159 * r
+  %{kind: "rect", w, h} -> 2 * (w + h)
+  %{kind: "square", side} -> 4 * side
+}
+
+let describe = fn(shape) -> "{shape.kind}: area {round(area(shape))}, perimeter {round(perimeter(shape))}"

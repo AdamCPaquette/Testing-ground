@@ -1,0 +1,59 @@
+# The json standard module, tested in Kiln.
+let json = import "json"
+let %{parse, stringify, pretty} = import "json"
+
+test("import returns the same module map every time", fn() {
+  assert(json == import "json")
+  assert_eq(keys(json) |> sort, ["parse", "pretty", "stringify"])
+})
+
+test("parse scalars", fn() {
+  assert_eq(parse("42"), 42)
+  assert_eq(parse("-2.5e1"), -25.0)
+  assert_eq(parse(" true "), true)
+  assert_eq(parse("null"), nil)
+  assert_eq(parse("\"hi\""), "hi")
+})
+
+test("parse nested structures", fn() {
+  let v = parse("\{\"a\": [1, \{\"b\": []\}], \"c\": \{\}\}")
+  assert_eq(v, %{a: [1, %{b: []}], c: %{}})
+  assert_eq(v.a[1].b, [])
+})
+
+test("string escapes, including \\u", fn() {
+  assert_eq(parse("\"a\\\"b\\\\c\\n\\t\\/\""), "a\"b\\c\n\t/")
+  assert_eq(parse("\"\\u0041\\u2603\""), "A☃")
+})
+
+test("stringify is compact and escapes", fn() {
+  assert_eq(stringify(%{a: [1, nil, true], b: "x\"y"}), "\{\"a\":[1,null,true],\"b\":\"x\\\"y\"\}")
+  assert_eq(stringify("tab\there"), "\"tab\\there\"")
+  assert_eq(stringify(chr(1)), "\"\\u0001\"")
+  assert_eq(stringify(%{[3]: "num key"}), "\{\"3\":\"num key\"\}")
+  assert_eq(stringify([]), "[]")
+})
+
+test("pretty indents two spaces", fn() {
+  assert_eq(pretty(%{a: [1]}), "\{\n  \"a\": [\n    1\n  ]\n\}")
+})
+
+test("round trip", fn() {
+  let v = %{name: "kiln", tags: ["r", "\r", "\{curly\}"], n: [0, -1, 2.5], ok: false, none: nil}
+  assert_eq(parse(stringify(v)), v)
+  assert_eq(parse(pretty(v)), v)
+})
+
+test("bad input reports where", fn() {
+  let err = fn(text) -> try(parse, text).err
+  assert_eq(err("[1,"), "json: expected a value at 3, found end of input")
+  assert_eq(err("\{\"a\" 1\}"), "json: expected ':' at 5, found '1'")
+  assert_eq(err("[1] x"), "json: trailing characters at 4, found 'x'")
+  assert_eq(err("\"\\q\""), "json: bad escape at 2, found 'q'")
+  assert(contains_text(err("nul"), "unexpected token"))
+})
+
+test("unencodable values are errors", fn() {
+  assert(contains_text(try(stringify, fn() -> 1).err, "cannot encode a fn"))
+  assert(contains_text(try(stringify, %{[true]: 1}).err, "object keys must be strings"))
+})

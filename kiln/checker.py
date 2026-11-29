@@ -17,6 +17,8 @@ Errors (the program would fail if it reached them):
     name used before its `let`
     `break` / `continue` outside a loop
     calling a known function with the wrong number of arguments
+    `import` of a module that can't be found, or of a name it doesn't export
+    (`let %{nope} = import "m"`, `m.nope`), including arity of imported functions
 Warnings (legal, but probably not what you meant):
     match arm after an arm that always matches
     the same name twice in one pattern
@@ -45,6 +47,7 @@ class Decl:
     arity: tuple = None       # (min, max) when known to be a function
     reassigned: bool = False
     used: bool = False
+    exports: dict = None      # for `let m = import "x"`: export name -> arity or None
 
 
 @dataclass(eq=False)
@@ -104,8 +107,33 @@ def _irrefutable(p):
     return isinstance(p, str)            # a bare name or `_` matches anything
 
 
+def module_interface(path):
+    """Export name -> arity (or None) for a module file, read statically. Cached."""
+    path = os.path.realpath(path)
+    if path not in _MODULES:
+        _MODULES[path] = None                    # placeholder breaks import cycles
+        try:
+            with open(path) as f:
+                tree = parse(f.read(), os.path.relpath(path))
+        except (OSError, KilnSyntaxError):
+            return {}
+        out = {}
+        for stmt in tree.body:
+            if isinstance(stmt, A.Let):
+                fn = stmt.value if isinstance(stmt.name, str) and isinstance(stmt.value, A.FnLit) else None
+                for name in _pattern_names(stmt.name, []):
+                    if not name.startswith("_"):
+                        out[name] = (len(fn.params),) * 2 if fn else None
+        _MODULES[path] = out
+    return _MODULES[path] or {}
+
+
+_MODULES = {}
+
+
 class Checker:
-    def __init__(self):
+    def __init__(self, file="<input>"):
+        self.file = file
         global _ROOT
         if _ROOT is None:
             _ROOT = _root_scope()
@@ -223,6 +251,49 @@ class Checker:
     def visit_Let(self, n, scope):
         self.visit(n.value, scope)
         self.declare(scope, n.name, "let", n.line, n.value)
+        if isinstance(n.value, A.Import):
+            self.bind_import(scope, n.name, n.value)
+
+    # -- modules (turn 9) -------------------------------------------------
+    def visit_Import(self, n, scope):
+        if self.interface(n) is None:
+            self.report("error", f"cannot find module \"{n.path}\"", n.line)
+
+    def interface(self, n):
+        from .interpreter import resolve_module
+        path = resolve_module(n.path, getattr(n.line, "file", self.file))
+        if path is None:
+            return None                          # visit_Import reports it
+        return module_interface(path)
+
+    def bind_import(self, scope, pattern, n):
+        exports = self.interface(n)
+        if exports is None:
+            return
+        if isinstance(pattern, str):
+            if pattern in scope.names:
+                scope.names[pattern].exports = exports
+        elif isinstance(pattern, A.PMap):
+            for key, sub in pattern.entries:
+                if key not in exports:
+                    self.report("error", f"module \"{n.path}\" has no export '{key}'"
+                                         f"{_close(key, exports)}", n.line)
+                elif isinstance(sub, str) and sub in scope.names:
+                    scope.names[sub].arity = exports[key]
+
+    def member(self, n, scope):
+        """For `m.name` where m is an imported module: the export's arity, after checking it exists."""
+        if not (isinstance(n, A.Index) and isinstance(n.target, A.Var) and isinstance(n.index, A.Str)):
+            return False, None
+        decl = self._quiet_lookup(scope, n.target.name)
+        if decl is None or decl.exports is None or decl.reassigned:
+            return False, None
+        name = n.index.value
+        if name not in decl.exports:
+            self.report("error", f"module '{n.target.name}' has no export '{name}'"
+                                 f"{_close(name, decl.exports)}", n.line)
+            return False, None
+        return True, decl.exports[name]
 
     def visit_Block(self, n, scope):
         inner = Scope(parent=scope)
@@ -243,7 +314,9 @@ class Checker:
     def visit_Unary(self, n, scope): self.visit(n.operand, scope)
     def visit_Binary(self, n, scope): self.visit_all([n.left, n.right], scope)
     visit_Logical = visit_Binary
-    def visit_Index(self, n, scope): self.visit_all([n.target, n.index], scope)
+    def visit_Index(self, n, scope):
+        self.visit_all([n.target, n.index], scope)
+        self.member(n, scope)
     def visit_IndexAssign(self, n, scope): self.visit_all([n.target, n.index, n.value], scope)
 
     def visit_If(self, n, scope):
@@ -318,6 +391,14 @@ class Checker:
             self.note_call(n.target, 1, n.line, scope)
 
     def note_call(self, callee, argc, pos, scope):
+        if isinstance(callee, A.Index):           # m.f(...) on an imported module
+            decl = self._quiet_lookup(scope, callee.target.name) if isinstance(callee.target, A.Var) else None
+            if decl is not None and decl.exports is not None and not decl.reassigned:
+                arity = decl.exports.get(callee.index.value) if isinstance(callee.index, A.Str) else None
+                if arity is not None:
+                    self.calls.append((Decl(f"{callee.target.name}.{callee.index.value}", "global",
+                                            arity=arity), argc, callee.line or pos))
+            return
         if isinstance(callee, A.Var):
             decl = self._quiet_lookup(scope, callee.name)
             if decl is not None:
@@ -342,9 +423,14 @@ def check(src, file="<input>"):
         d = Diagnostic("error", e.msg, e.pos)
         d.kind = "syntax error"
         return [d]
-    c = Checker()
+    c = Checker(file)
     c.program(tree)
     return c.diags
+
+
+def _close(name, names):
+    close = difflib.get_close_matches(name, sorted(names), n=1, cutoff=0.6)
+    return f" (did you mean '{close[0]}'?)" if close else ""
 
 
 def find_kiln_files(paths):

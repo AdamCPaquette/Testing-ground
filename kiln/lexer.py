@@ -14,7 +14,7 @@ class Token:
 
 
 KEYWORDS = {"let", "fn", "if", "else", "while", "return", "true", "false", "nil", "and", "or", "not",
-            "for", "in", "break", "continue", "match"}
+            "for", "in", "break", "continue", "match", "import"}
 TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>", "%{"}
 ONE_CHAR = set("+-*/%<>=(){}[],;:.|")
 
@@ -29,7 +29,7 @@ class _Scanner:
     sub-range of the *same* buffer, so tokens inside `"{...}"` get exact
     lines and columns for free."""
 
-    ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\", "{": "{", "}": "}"}
+    ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", '"': '"', "\\": "\\", "{": "{", "}": "}"}
 
     def __init__(self, src, file):
         self.src, self.file = src, file
@@ -96,7 +96,11 @@ class _Scanner:
         j, parts, buf = self.i + 1, [], []
         while j < end and src[j] != '"':
             if src[j] == "\\" and j + 1 < end:
-                buf.append(self.ESCAPES.get(src[j + 1], src[j + 1]))
+                if src[j + 1] not in self.ESCAPES:
+                    # Unknown escapes used to pass through silently, which turned
+                    # "\r" into "r" (turn 9). Now they're an error.
+                    raise KilnSyntaxError.at(self.at(j), f"unknown escape '\\{src[j + 1]}' (known: \\n \\t \\r \\0 \\\" \\\\ \\{{ \\}})")
+                buf.append(self.ESCAPES[src[j + 1]])
                 j += 2
             elif src[j] == "{":
                 close = self.closing_brace(j, end)
