@@ -162,6 +162,24 @@ exits from the start. The layout is fixed, so the map grows without
 shifting. `engine.world_map(world)` draws the whole world; it is a cell in
 [`docs/gallery.md`](docs/gallery.md).
 
+**Time and memory.** A world can have a `tick(g)` hook, which runs after every
+command that spends a move. Looking around (`map`, `i`, `help`, `save`) is free,
+and `wait` isn't. In *The Last Firing* the hook is a night clock: the sky greys
+around move 45, and at move 60 the sun comes up and you're out of time.
+`save` and `load` write a JSON snapshot to a file (`last-firing.save`, or the
+path you pass after `main.kn`). `engine.restore(world, text)` checks a save
+against the world before trusting it, and refuses another game's save, an
+unknown room or a missing item with a reason. The commands live in `play()`,
+which gets `io.save` and `io.load`, so `step` stays a pure function of the game.
+
+```kiln
+let tick = fn(g) -> match g.moves {
+  45 -> "The sky over the yard is turning from black to grey."
+  n if n >= 60 -> finish(g, "The sun comes up. THE END")
+  _ -> nil
+}
+```
+
 ## A Lisp, written in Kiln
 
 `examples/lisp/lisp.kn` is a small Scheme (about 300 lines of Kiln): a reader,

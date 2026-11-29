@@ -1,6 +1,7 @@
 """Turn 23: The Last Firing, played through the real CLI with piped stdin."""
 import io
 import os
+import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from unittest import mock
@@ -30,10 +31,10 @@ light kiln
 """
 
 
-def play(stdin):
+def play(stdin, *args):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err), mock.patch("sys.stdin", io.StringIO(stdin)):
-        status = main(["kiln", GAME])
+        status = main(["kiln", GAME, *args])
     return status, out.getvalue(), err.getvalue()
 
 
@@ -60,6 +61,17 @@ class TestAdventure(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("║   The Studio   ║─────╎       ?        ╎", out)
         self.assertIn("\n         ×\n", out)
+    def test_save_file_survives_between_runs(self):
+        # Turn 25: `save` writes the file named on the command line; a later run can `load` it.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "game.save")
+            self.assertEqual(play("load\n", path)[1].count("Couldn't load: there is no saved game"), 1)
+            self.assertIn("Saved.", play("take lamp\ne\nsave\n", path)[1])
+            status, out, err = play("load\ni\n", path)
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn("Loaded.\nThe Glaze Room", out)
+        self.assertIn("You are carrying an oil lamp.", out)
+
 
 if __name__ == "__main__":
     unittest.main()

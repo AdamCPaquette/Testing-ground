@@ -123,4 +123,15 @@ let rules = [
     })},
 ]
 
-let world = %{title, intro, start: "studio", rooms, items, rules}
+# The night clock: runs after every move that spends time (the engine skips
+# look-free commands like map, inventory, help, save and load).
+let DAWN = 60
+let tick = fn(g) -> match g.moves {
+  30 -> "Somewhere a dog barks. The night is half gone."
+  45 -> "The sky over the yard is turning from black to grey."
+  55 -> "A thin line of light shows in the east. You don't have long."
+  n if n >= DAWN -> finish(g, "The sun comes up. The clay in the studio has started to stiffen with frost, and the wood kiln stands cold. There will be other winters. THE END (out of time after {g.moves} moves)")
+  _ -> nil
+}
+
+let world = %{title, intro, start: "studio", rooms, items, rules, tick}

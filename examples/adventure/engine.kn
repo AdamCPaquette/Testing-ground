@@ -152,15 +152,34 @@ let _apply = fn(g, verb, ids) {
   }
 }
 
-let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, and other verbs like open, light or put. Type quit to stop."
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), map, use <thing> on <thing>, wait, save, load, and other verbs like open, light or put. Type quit to stop."
 
-# One command in, one reply out.
+let _words = fn(line) -> split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
+
+# Commands that don't spend a move (and so don't let the clock tick).
+let FREE = [[], ["help"], ["?"], ["map"], ["m"], ["inventory"], ["i"], ["inv"], ["save"], ["load"]]
+
+# One command in, one reply out. A command that spends a move then runs the
+# world's `tick(g)` hook (if any), whose message is added to the reply. A tick
+# may end the game (with `finish`), e.g. when time runs out.
 let step = fn(g, line) {
   if g.over { return "The game is over." }
+  let words = _words(line)
+  if contains(FREE, words) { return _command(g, words) }
   g.moves = g.moves + 1
-  let words = split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
+  let reply = _command(g, words)
+  if g.over or g.world.tick == nil { return reply }
+  match g.world.tick(g) {
+    nil -> reply
+    news -> "{reply}\n{news}"
+  }
+}
+
+let _command = fn(g, words) {
   match words {
     [] -> "Say something."
+    ["wait"] | ["z"] -> "Time passes."
+    ["save"] | ["load"] -> "Saving needs a game started with play()."
     ["look"] | ["l"] -> describe_room(g)
     ["help"] | ["?"] -> HELP
     ["inventory"] | ["i"] | ["inv"] ->
@@ -307,13 +326,64 @@ let wrap = fn(text, width) -> lines(text) |> map(fn(para) {
   join(out, "\n")
 }) |> join("\n")
 
+# -- saving --------------------------------------------------------------------------
+
+let json = import "json"
+let SAVE_VERSION = 1
+
+# The game state as JSON text (everything but the world, which is code).
+let snapshot = fn(g) -> json.stringify(%{
+  version: SAVE_VERSION, title: g.world.title, room: g.room, visited: g.visited,
+  inventory: g.inventory, items: g.items, flags: g.flags, moves: g.moves,
+})
+
+# A game from `snapshot` text, checked against `world`. Raises with a reason
+# if the text isn't a save of this game.
+let restore = fn(world, text) {
+  let data = match try(json.parse, text) {
+    %{ok: d} -> d
+    %{err} -> error("not a save file ({err})")
+  }
+  match data {
+    %{version: v} if v != SAVE_VERSION -> error("save is version {v}, this engine reads {SAVE_VERSION}")
+    %{title: t} if t != world.title -> error("that save is from {repr(t)}, not {repr(world.title)}")
+    %{room, visited, inventory, items, flags, moves} -> {
+      let known = fn(id) -> has(world.items, id)
+      if not has(world.rooms, room) { error("save names an unknown room {repr(room)}") }
+      for id in [...inventory, ...flat_map(values(items), fn(xs) -> xs)] {
+        if not known(id) { error("save names an unknown item {repr(id)}") }
+      }
+      %{world, room, visited, inventory, items, flags, moves, over: false}
+    }
+    _ -> error("save file is missing fields")
+  }
+}
+
+# -- playing -----------------------------------------------------------------------------
+
+# io: %{read: fn(prompt) -> line | nil, say: fn(text)}, plus optional
+# save: fn(text) and load: fn() -> text | nil for the save/load commands.
 let play = fn(world, io) {
   let g = new_game(world)
   io.say(wrap("{world.title}\n\n{world.intro}\n\n{describe_room(g)}", 72))
   while not g.over {
     let line = io.read("\n> ")
     if line == nil { break }
-    io.say(wrap(step(g, line), 72))
+    let reply = match _words(line) {
+      ["save"] if has(io, "save") -> match try(io.save, snapshot(g)) {
+        %{ok: _} -> "Saved."
+        %{err} -> "Couldn't save: {err}"
+      }
+      ["load"] if has(io, "load") -> match try(fn() -> restore(world, io.load() or error("there is no saved game"))) {
+        %{ok: loaded} -> {
+          g = loaded
+          "Loaded.\n" + describe_room(g)
+        }
+        %{err} -> "Couldn't load: {err}"
+      }
+      _ -> step(g, line)
+    }
+    io.say(wrap(reply, 72))
   }
   g
 }

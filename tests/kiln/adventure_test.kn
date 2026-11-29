@@ -159,3 +159,74 @@ test("visited rooms are remembered once each", fn() {
   let [g, _r] = script(["e", "w", "e", "w", "n"])
   assert_eq(g.visited, ["studio", "glaze_room", "yard"])
 })
+
+# -- turn 25: time and memory --
+
+test("looking around is free; acting spends a move", fn() {
+  let [g, _r] = script(["i", "map", "help", "?", "", "inventory", "take lamp", "wait", "z"])
+  assert_eq(g.moves, 3)
+})
+
+test("the night clock speaks, then runs out", fn() {
+  let [g, replies] = script(range(60) |> map(fn(_i) -> "wait"))
+  assert(contains_text(replies[29], "half gone"), replies[29])
+  assert_eq(replies[30], "Time passes.")
+  assert(contains_text(replies[44], "grey"))
+  assert(contains_text(replies[54], "line of light"))
+  assert(g.over)
+  assert(contains_text(replies[59], "out of time after 60 moves"), replies[59])
+})
+
+test("a winning move isn't spoiled by the clock", fn() {
+  let g = engine.new_game(world)
+  g.moves = 59
+  let r = engine.step(g, "map")                   # free: still 59
+  assert_eq(g.moves, 59)
+  assert(not g.over, r)
+})
+
+test("snapshot and restore round-trip a game", fn() {
+  let [g, _r] = script(["take lamp", "e", "take matches", "light lamp", "w", "d"])
+  let h = engine.restore(world, engine.snapshot(g))
+  assert_eq([h.room, h.inventory, h.flags, h.moves, h.visited], [g.room, g.inventory, g.flags, g.moves, g.visited])
+  assert_eq(h.items, g.items)
+  assert_eq(engine.step(h, "take clay"), engine.step(g, "take clay"))
+})
+
+test("bad saves are refused with a reason", fn() {
+  let json = import "json"
+  let good = json.parse(engine.snapshot(engine.new_game(world)))
+  let why = fn(text) -> try(engine.restore, world, text).err
+  assert(contains_text(why(`{{nope`), "not a save file"))
+  assert_eq(why(json.stringify(%{...good, version: 9})), "save is version 9, this engine reads 1")
+  assert(contains_text(why(json.stringify(%{...good, title: "ZORK"})), "from \"ZORK\""))
+  assert(contains_text(why(json.stringify(%{...good, room: "moon"})), "unknown room \"moon\""))
+  assert(contains_text(why(json.stringify(%{...good, inventory: ["sword"]})), "unknown item \"sword\""))
+  assert_eq(why(`{"version": 1, "title": "THE LAST FIRING"}`), "save file is missing fields")
+})
+
+test("play() saves and loads through io", fn() {
+  let disk = %{text: nil}
+  let said = []
+  let input = ["take lamp", "save", "e", "take matches", "load", "i", "quit"]
+  let io = %{
+    read: fn(_p) -> if len(input) == 0 { nil } else { let c = input[0]; input = slice(input, 1); c },
+    say: fn(t) -> push(said, t),
+    save: fn(t) { disk.text = t },
+    load: fn() -> disk.text,
+  }
+  let g = engine.play(world, io)
+  assert(contains(said, "Saved."))
+  assert(contains_text(said[5], "Loaded."), said[5])
+  assert_eq(g.inventory, ["lamp"])                # the matches were taken after the save
+  assert_eq(g.moves, 2)                           # back to 1 on load, then quit
+})
+
+test("load with nothing saved, and save/load without play()", fn() {
+  let input = ["load"]
+  let said = []
+  engine.play(world, %{read: fn(_p) -> if len(input) == 0 { nil } else { input = []; "load" },
+                       say: fn(t) -> push(said, t), load: fn() -> nil})
+  assert_eq(said[-1], "Couldn't load: there is no saved game")
+  assert(contains_text(last(["save"]), "play()"))
+})

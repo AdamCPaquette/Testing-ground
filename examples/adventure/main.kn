@@ -1,5 +1,12 @@
-# Play The Last Firing:  python -m kiln examples/adventure/main.kn
+# Play The Last Firing:  python -m kiln examples/adventure/main.kn [save-file]
 # (or pipe in commands:  printf 'look\ni\n' | python -m kiln examples/adventure/main.kn)
+# `save` and `load` use the save file (default: last-firing.save).
 let engine = import "engine"
 let %{world} = import "game"
-engine.play(world, %{read: read_line, say: print})
+let SAVE = match args() { [path, ..._rest] -> path, [] -> "last-firing.save" }
+engine.play(world, %{
+  read: read_line,
+  say: print,
+  save: fn(text) -> write_file(SAVE, text),
+  load: fn() -> if exists(SAVE) { read_file(SAVE) } else { nil },
+})
