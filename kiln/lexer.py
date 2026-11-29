@@ -17,9 +17,9 @@ class Token:
 
 
 KEYWORDS = {"let", "fn", "if", "else", "while", "return", "true", "false", "nil", "and", "or", "not",
-            "for", "in", "break", "continue"}
+            "for", "in", "break", "continue", "match"}
 TWO_CHAR = {"==", "!=", "<=", ">=", "->", "|>", "%{"}
-ONE_CHAR = set("+-*/%<>=(){}[],;:.")
+ONE_CHAR = set("+-*/%<>=(){}[],;:.|")
 
 
 def tokenize(src: str):

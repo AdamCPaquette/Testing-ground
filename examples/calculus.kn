@@ -1,0 +1,52 @@
+# Symbolic differentiation with `match`.
+# Expressions are trees: numbers, "x", or [op, left, right] lists.
+
+let num = fn(v) -> type(v) == "number"
+
+let simplify = fn(e) -> match e {
+  ["+", a, b] -> match [simplify(a), simplify(b)] {
+    [0, y] | [y, 0] -> y
+    [p, q] if num(p) and num(q) -> p + q
+    [p, q] if p == q -> simplify(["*", 2, p])
+    [p, q] -> ["+", p, q]
+  }
+  ["*", a, b] -> match [simplify(a), simplify(b)] {
+    [0, _] | [_, 0] -> 0
+    [1, y] | [y, 1] -> y
+    [p, q] if num(p) and num(q) -> p * q
+    [p, ["*", k, q]] if num(p) and num(k) -> ["*", p * k, q]
+    [p, q] -> ["*", p, q]
+  }
+  ["^", a, n] -> match [simplify(a), n] {
+    [_, 0] -> 1; [y, 1] -> y; [y, k] -> ["^", y, k]
+  }
+  _ -> e
+}
+
+let d = fn(e) -> match e {
+  "x" -> 1
+  n if num(n) -> 0
+  ["+", a, b] -> ["+", d(a), d(b)]
+  ["*", a, b] -> ["+", ["*", d(a), b], ["*", a, d(b)]]      # product rule
+  ["^", a, n] -> ["*", ["*", n, ["^", a, n - 1]], d(a)]     # power + chain rule
+}
+
+let render = fn(e) -> match e {
+  ["+", a, b] -> render(a) + " + " + render(b)
+  [op, a, b] -> atom(a) + op + atom(b)
+  v -> str(v)
+}
+let atom = fn(e) -> match e {
+  ["+", _, _] -> "(" + render(e) + ")"
+  _ -> render(e)
+}
+
+let exprs = [
+  ["^", "x", 3],
+  ["+", ["*", 5, ["^", "x", 2]], ["*", 4, "x"]],
+  ["*", "x", "x"],
+  ["^", ["+", "x", 1], 2],
+]
+for e in exprs {
+  print("d/dx", render(e), "=", e |> d |> simplify |> render)
+}

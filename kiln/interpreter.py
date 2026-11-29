@@ -156,33 +156,65 @@ def _key(k, line=0):
     raise KilnRuntimeError(f"line {line}: a {type_name(k)} can't be a map key")
 
 
-def bind(pattern, value, env, line=0):
-    """Destructure `value` against `pattern`, defining names in `env`.
+def _destructure(pattern, value, out):
+    """Match `value` against `pattern`, collecting bindings into the dict `out`.
 
-    Patterns: a name (str), A.PList([..], rest), or A.PMap([(key, pat)]).
+    Returns None on success, or a message saying why it didn't match. This is
+    the single pattern walker: `bind` raises on a mismatch, `try_bind` doesn't.
+    Patterns: a name (str), A.PLit, A.PList([..], rest), or A.PMap([(key, pat)]).
     `_` binds nothing. Missing map keys bind nil, mirroring `m.missing`.
     """
     if isinstance(pattern, str):
         if pattern != "_":
-            env.define(pattern, value)
-    elif isinstance(pattern, A.PList):
+            out[pattern] = value
+        return None
+    if isinstance(pattern, A.PLit):
+        if _eq(pattern.value, value):
+            return None
+        return f"expected {repr_(pattern.value)}, got {repr_(value)}"
+    if isinstance(pattern, A.PList):
         if not isinstance(value, list):
-            raise KilnRuntimeError(f"line {line}: cannot destructure {type_name(value)} {show(value)} as a list")
+            return f"cannot destructure {type_name(value)} {repr_(value)} as a list"
         n = len(pattern.items)
         if len(value) < n or (pattern.rest is None and len(value) != n):
             want = f"at least {n}" if pattern.rest is not None else str(n)
-            raise KilnRuntimeError(f"line {line}: expected {want} items to destructure, got {len(value)}")
+            return f"expected {want} items to destructure, got {len(value)}"
         for p, v in zip(pattern.items, value):
-            bind(p, v, env, line)
+            err = _destructure(p, v, out)
+            if err:
+                return err
         if pattern.rest is not None:
-            bind(pattern.rest, value[n:], env, line)
-    elif isinstance(pattern, A.PMap):
+            return _destructure(pattern.rest, value[n:], out)
+        return None
+    if isinstance(pattern, A.PMap):
         if not isinstance(value, dict):
-            raise KilnRuntimeError(f"line {line}: cannot destructure {type_name(value)} {show(value)} as a map")
+            return f"cannot destructure {type_name(value)} {repr_(value)} as a map"
         for key, p in pattern.entries:
-            bind(p, value.get(key), env, line)
-    else:
-        raise KilnRuntimeError(f"line {line}: bad pattern {pattern!r}")
+            err = _destructure(p, value.get(key), out)
+            if err:
+                return err
+        return None
+    raise KilnRuntimeError(f"bad pattern {pattern!r}")
+
+
+def try_bind(pattern, value, env):
+    """Bind if `value` matches `pattern` and return True; else bind nothing."""
+    out = {}
+    if _destructure(pattern, value, out) is not None:
+        return False
+    for name, v in out.items():
+        env.define(name, v)
+    return True
+
+
+def bind(pattern, value, env, line=0):
+    """Destructure `value` against `pattern`, defining names in `env` or raising."""
+    out = {}
+    err = _destructure(pattern, value, out)
+    if err is not None:
+        raise KilnRuntimeError(f"line {line}: {err}")
+    for name, v in out.items():
+        env.define(name, v)
 
 
 class Interpreter:
@@ -399,6 +431,17 @@ class Interpreter:
             except _ContinueSignal:
                 pass
         return result
+
+    def eval_Match(self, n, env):
+        subject = self.eval(n.subject, env)
+        for arm in n.arms:
+            for pattern in arm.patterns:
+                scope = Env(env)            # arm bindings are local to the arm
+                if not try_bind(pattern, subject, scope):
+                    continue
+                if arm.guard is None or truthy(self.eval(arm.guard, scope)):
+                    return self.eval(arm.body, scope)
+        raise KilnRuntimeError(f"line {n.line}: no match arm fits {repr_(subject)}")
 
     def eval_Break(self, n, env):
         raise _BreakSignal(None if n.value is None else self.eval(n.value, env), n.line)

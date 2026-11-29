@@ -16,15 +16,19 @@ Grammar sketch (lowest to highest precedence):
     unary      := ('-'|'not') unary | postfix
     postfix    := primary ( '(' args ')' | '[' expr ']' )*
     primary    := NUM | STR | true | false | nil | IDENT | '(' expr ')' | list
-                | block | if | while | for | fn
+                | block | if | while | for | match | fn
+    match      := 'match' expr '{' (arm (','|';')?)* '}'
+    arm        := pattern ('|' pattern)* ('if' expr)? '->' expr
     for        := 'for' pattern 'in' expr block
     map        := '%{' (key ':' expr | IDENT | '...' expr) (',' ...)* '}'
                   key := IDENT | STR | '[' expr ']'
-    pattern    := IDENT | '[' (pattern ',')* ('...' IDENT)? ']'
+    pattern    := IDENT | literal | '[' (pattern ',')* ('...' IDENT)? ']'
                 | '%{' (IDENT (':' pattern)? ',')* '}'
+    literal    := NUM | '-' NUM | STR | true | false | nil
     postfix also accepts '.' IDENT (field access), which may start a new line.
 
-Patterns are used by `let`, `for`, and function parameters.
+Patterns are used by `let`, `for`, function parameters and `match` arms.
+A literal pattern only matches an equal value (with `==` semantics).
 
 A `break` value (if any) must start on the same line as `break`.
 """
@@ -134,10 +138,21 @@ class Parser:
             return self.unary()
         node = self.binary_level(n + 1)
         while self.peek().kind == "OP" and self.peek().value in self.LEVELS[n]:
+            if self.starts_negative_arm():
+                break
             op = self.toks[self.pos]
             self.pos += 1
             node = A.Binary(op.value, node, self.binary_level(n + 1), op.line)
         return node
+
+    def starts_negative_arm(self):
+        """True at `-NUM ->` / `-NUM |` / `-NUM if` beginning a new line: that is
+        a negative literal starting the next match arm, not a subtraction."""
+        t, num, after = self.peek(), self.peek(1), self.peek(2)
+        return (t.value == "-" and t.line != self.toks[self.pos - 1].line
+                and num.kind == "NUM"
+                and ((after.kind == "OP" and after.value in ("->", "|"))
+                     or (after.kind == "KW" and after.value == "if")))
 
     def unary(self):
         if self.match("OP", "-"):
@@ -222,6 +237,8 @@ class Parser:
             self.expect("KW", "in")
             iterable = self.expr()
             return A.For(var, iterable, self.block(), t.line)
+        if self.match("KW", "match"):
+            return self.match_rest(t.line)
         if self.match("KW", "fn"):
             return self.fn_rest()
         raise KilnSyntaxError(f"line {t.line}: unexpected {t.value!r}")
@@ -286,10 +303,40 @@ class Parser:
         self.expect("OP", "}")
         return A.MapLit(entries)
 
+    def match_rest(self, line):
+        subject = self.expr()
+        self.expect("OP", "{")
+        arms = []
+        while not self.check("OP", "}"):
+            if self.check("EOF"):
+                raise KilnSyntaxError(f"line {self.peek().line}: unclosed match")
+            first = self.peek()
+            patterns = [self.pattern()]
+            while self.match("OP", "|"):
+                patterns.append(self.pattern())
+            names = [pattern_names(p) for p in patterns]
+            if any(n != names[0] for n in names):
+                raise KilnSyntaxError(
+                    f"line {first.line}: every alternative in a '|' pattern must bind the same names")
+            guard = self.expr() if self.match("KW", "if") else None
+            self.expect("OP", "->")
+            arms.append(A.MatchArm(patterns, guard, self.expr()))
+            self.match("OP", ",") or self.match("OP", ";")
+        self.expect("OP", "}")
+        return A.Match(subject, arms, line)
+
     def pattern(self):
         t = self.peek()
         if self.match("IDENT"):
             return t.value
+        if self.match("NUM") or self.match("STR"):
+            return A.PLit(t.value)
+        if self.check("OP", "-") and self.peek(1).kind == "NUM":
+            self.pos += 2
+            return A.PLit(-self.toks[self.pos - 1].value)
+        for word, value in (("true", True), ("false", False), ("nil", None)):
+            if self.match("KW", word):
+                return A.PLit(value)
         if self.match("OP", "["):
             items, rest = [], None
             while not self.check("OP", "]"):
@@ -313,6 +360,18 @@ class Parser:
             self.expect("OP", "}")
             return A.PMap(entries)
         raise KilnSyntaxError(f"line {t.line}: expected a name or pattern, got {t.value!r}")
+
+
+def pattern_names(p):
+    """The set of names a pattern binds (used to check `|` alternatives)."""
+    if isinstance(p, str):
+        return set() if p == "_" else {p}
+    if isinstance(p, A.PList):
+        names = set().union(*map(pattern_names, p.items)) if p.items else set()
+        return names | (pattern_names(p.rest) if p.rest is not None else set())
+    if isinstance(p, A.PMap):
+        return set().union(*(pattern_names(sub) for _, sub in p.entries)) if p.entries else set()
+    return set()
 
 
 def parse(src: str):

@@ -64,3 +64,12 @@ class PName: name: str                # `_` binds nothing
 class PList: items: list; rest: object = None   # [a, b, ...rest]
 @dataclass
 class PMap: entries: list             # [(key_str, pattern)]   %{name, age: a}
+
+
+# -- turn 4: match -----------------------------------------------------------
+@dataclass
+class PLit: value: object             # literal pattern: 0, -1.5, "quit", true, nil
+@dataclass
+class MatchArm: patterns: list; guard: object; body: object   # p1 | p2 if guard -> body
+@dataclass
+class Match: subject: object; arms: list; line: int = 0

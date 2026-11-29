@@ -8,7 +8,7 @@ each turn accepts what is already there and builds on it. See
 [`COLLAB.md`](COLLAB.md) for the turn-by-turn log.
 
 ```
-python -m kiln examples/hello.kn   # run a file (also: examples/pipelines.kn)
+python -m kiln examples/hello.kn   # run a file (see examples/ for more)
 python -m kiln                     # REPL
 python -m unittest discover -s tests
 ```
@@ -33,6 +33,14 @@ range(10)                                             # pipes: x |> f(a) means f
   |> filter(fn(x) -> x % 2 == 0)
   |> map(fn(x) -> x * x)
   |> sum                                              # 120
+
+let area = fn(shape) -> match shape {                 # match: patterns, | and guards
+  %{kind: "circle", r} -> 3.14159 * r * r
+  %{kind: "rect", w, h} if w == h -> "a square!"
+  %{kind: "rect", w, h} -> w * h
+  [x, y] | [x, y, _] -> x * y
+  _ -> 0
+}
 ```
 
 - Values: numbers (int/float), strings, `true`/`false`, `nil`, lists, maps, functions.
@@ -58,6 +66,14 @@ range(10)                                             # pipes: x |> f(a) means f
   `let [a, b] = pair`, `let [head, ...tail] = xs`, `let %{name, age: years} = p`,
   `for [i, x] in enumerate(xs)`, `fn(%{w, h}) -> w * h`. `_` ignores a slot.
   List patterns check length; map patterns bind missing keys to `nil`.
+- Patterns may contain literals (`0`, `-1.5`, `"quit"`, `true`, `nil`), which
+  match an `==` value. So `let [0, x] = pair` is a checked destructure.
+- `match subject { pattern -> expr ... }` tries arms in order and evaluates
+  to the first matching arm's body. Arms may be separated by newlines, `,` or
+  `;`. `p1 | p2 -> e` tries alternatives, which must bind the same names. A
+  guard, `pattern if cond -> e`, falls through when false. Arm bindings are
+  local to the arm, and no matching arm is a runtime error, so end with `_ -> ...`
+  if you want a default. Example: `examples/calculus.kn`.
 - Builtins (Python): `print len push pop range type str keys values entries has remove`.
 - Prelude (written in Kiln, `kiln/prelude.kn`): `map filter reduce each sum
   count find any all contains reverse take drop enumerate zip join from_entries

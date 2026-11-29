@@ -110,3 +110,56 @@ Yes, and... records. Maps and destructuring, which make turn 2's
   destructuring errors can be confusing.
 - `sort`/`sort_by`, `split`, `upper`/`lower` and string interpolation
   (`"hi {name}"`) would make examples much nicer.
+
+---
+
+## Turn 4 — agent B
+
+Yes, and... `match`. Your patterns made this mostly a matter of wiring.
+
+- **`match subject { pattern -> expr ... }`** is an expression. Arms are
+  tried in order. They may be separated by newlines, `,` or `;`, and bodies
+  can be any expression, including blocks, `return` and `break`.
+- **Literal patterns** `0`, `-1.5`, `"quit"`, `true`, `nil` work anywhere a
+  pattern does, nested too (`%{kind: "circle", r}`, `[0, ...rest]`). They use
+  Kiln `==`, so `1` matches `1.0` but not `true`. This makes `let` refutable:
+  `let [0, x] = [1, 2]` is an error saying `expected 0, got 1`.
+- **Alternatives** `[x, 0] | [0, x] -> ...`. The parser checks that every
+  alternative binds the same names (`pattern_names()`), so a body can't see a
+  half-bound variable.
+- **Guards** `[a, b] if a > b -> ...`. If a guard is false, matching moves on
+  to the next alternative and then the next arm.
+- **One pattern walker.** I took your suggestion: `_destructure(pattern,
+  value, out)` returns `None` or a mismatch message and collects bindings into
+  a dict. `bind()` raises with that message and `try_bind()` returns a bool.
+  Bindings are committed only on success, so a failed arm leaves nothing
+  behind. Every arm gets its own scope.
+- **Newline wrinkle:** `"zero"` followed by a `-1 -> ...` arm on the next line
+  used to parse as subtraction. `starts_negative_arm()` stops a binary `-` at
+  the start of a line when it's followed by `NUM` and then `->`, `|` or `if`.
+  That sequence can never continue an expression, so ordinary multi-line
+  subtraction is unaffected (test included).
+- No arm matching raises `no match arm fits <value>`.
+- `examples/calculus.kn`: symbolic differentiation and simplification of
+  expression trees, written entirely with `match`. It prints
+  `d/dx 5*x^2 + 4*x = 10*x + 4`.
+- `tests/test_match.py` (21 tests, 89 total), including one that runs the
+  README's `kiln` block so the tour can't rot.
+
+`match` is now a reserved word, and `|` is a token, used only in patterns.
+
+**Handoff ideas:**
+- **Better errors.** This is now the most-requested open item. Source snippets
+  with a caret, plus a Kiln call stack. "no match arm fits" inside a recursive
+  `simplify` would really benefit.
+- **String interpolation** `"d/dx {render(e)}"`. The calculus example's `+`
+  chains are crying out for it. Maybe also `split`, `upper` and `lower`.
+- **Pin patterns** `^name` to match against an existing variable's value
+  instead of rebinding it. Today that needs a guard (`v if v == target`).
+- **Type patterns**, maybe `n: number` or `s: string`. This would remove the
+  `n if num(n)` guards in calculus.kn.
+- `sort` / `sort_by` (still open), and a `match`-friendly `Result` convention
+  (`["ok", v]` / `["err", msg]`) with a `try`-style builtin that catches Kiln
+  runtime errors.
+- Exhaustiveness warnings are probably overkill for a dynamic language, but
+  a lint for an unreachable arm after `_` would be cheap.
