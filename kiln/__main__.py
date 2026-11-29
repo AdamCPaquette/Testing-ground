@@ -7,12 +7,15 @@
     ... --profile               then print time per Kiln function (stderr)
     python -m kiln test [paths] run *_test.kn files (default: tests/)
     python -m kiln check [paths] find mistakes without running (default: .)
-    python -m kiln              start a REPL
+    python -m kiln              start the REPL (written in Kiln: kiln/repl.kn)
 """
+import os
 import sys
 from .interpreter import Interpreter, show
 from .errors import KilnError
 from .host import Host, KilnExit
+
+REPL_PATH = os.path.join(os.path.dirname(__file__), "repl.kn")
 
 
 class _Echo(list):
@@ -78,26 +81,21 @@ def main(argv):
         if profiler is not None:
             print(profiler.report(), file=sys.stderr)
         return status
+    # No program: the REPL, which is itself a Kiln program (kiln/repl.kn).
     interp = Interpreter(out=_Echo(), profiler=profiler)
-    print("kiln repl — ctrl-d to exit")
-    n = 0
-    while True:
-        try:
-            src = input("kn> ")
-        except EOFError:
-            print()
-            return 0
-        n += 1
-        try:
-            # Each entry gets its own source name, so errors inside functions
-            # defined on earlier lines still quote the right text.
-            v = interp.run(src, f"<repl:{n}>")
-            if v is not None:
-                print(show(v))
-        except KilnExit as e:
-            return e.code
-        except KilnError as e:
-            print(e.render())
+    try:
+        interp.run(_read(REPL_PATH), REPL_PATH)
+    except KilnExit as e:
+        return e.code
+    except KilnError as e:                    # a bug in the REPL itself
+        print(e.render(), file=sys.stderr)
+        return 1
+    return 0
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 if __name__ == "__main__":

@@ -197,6 +197,7 @@ def type_name(x):
     if isinstance(x, list): return "list"
     if isinstance(x, dict): return "map"
     if isinstance(x, (Function, Builtin)): return "fn"
+    if isinstance(x, Context): return "context"
     return "unknown"
 
 
@@ -429,7 +430,7 @@ class Interpreter:
         def try_(f, *args):
             try:
                 return {"ok": self.call(f, list(args), None)}
-            except KilnRuntimeError as e:
+            except KilnError as e:          # runtime errors, and syntax errors from eval()
                 return error_value(e)
 
         def assert_(cond, msg="assertion failed"):
@@ -479,8 +480,38 @@ class Interpreter:
             "type": type_name, "str": show, "pop": lambda l: l.pop(),
         }
         builtins.update(host_builtins(self.host, need, show, KilnRuntimeError))
+        builtins.update(self._eval_builtins(need))
         for name, f in builtins.items():
             self.builtins.define(name, Builtin(name, f))
+
+    def _eval_builtins(self, need):
+        """context() / eval(ctx, src, name?): run Kiln source from Kiln."""
+        count = [0]
+
+        def context():
+            return Context(Env(self.builtins))
+
+        def eval_(ctx, src, name=None):
+            if not isinstance(ctx, Context):
+                raise KilnRuntimeError(f"eval() expects a context (from context()), got {type_name(ctx)}")
+            need("string", "eval", src)
+            if name is None:
+                count[0] += 1
+                name = f"<eval:{count[0]}>"
+            need("string", "eval", name)
+            try:
+                tree = parse(src, name)
+            except KilnSyntaxError as e:
+                e.incomplete = _incomplete(e, src)
+                raise
+            try:
+                return self.eval_Block(tree, ctx.env, new_scope=False)
+            except _ReturnSignal as r:            # a top-level return ends just this source
+                return r.value
+            except (_BreakSignal, _ContinueSignal) as sig:
+                raise _stray(sig) from None
+
+        return {"context": context, "eval": eval_, "repr": repr_}
 
     def run(self, src, file="<input>"):
         self.depth = 0
@@ -596,7 +627,11 @@ def _builtin_type_error(b, args, e):
 
 
 def error_value(e):
-    """A caught KilnRuntimeError as a Kiln map, for try() and the test runner."""
+    """A caught KilnError as a Kiln map, for try() and the test runner.
+
+    `report` is the full rendering (snippet, caret, call stack). `incomplete`
+    is true for a syntax error caused by input ending too soon, which is how
+    a REPL knows to ask for another line."""
     pos = e.pos
     return {
         "err": e.msg,
@@ -604,7 +639,33 @@ def error_value(e):
         "line": int(pos) if pos else None,
         "file": getattr(pos, "file", None),
         "trace": [f.name for f in e.trace],
+        "kind": "syntax" if isinstance(e, KilnSyntaxError) else "runtime",
+        "incomplete": getattr(e, "incomplete", False),
+        "report": e.render(),
     }
+
+
+def _incomplete(e, src):
+    """Did parsing fail only because the source stopped too early?"""
+    if e.msg.startswith(("unterminated string", "unclosed '{' in string")):
+        return True
+    pos = e.pos
+    if not pos:
+        return False
+    lines = src.split("\n")
+    return int(pos) == len(lines) and getattr(pos, "col", -1) == len(lines[-1])
+
+
+class Context:
+    """A separate top-level scope for eval(): its own globals, our builtins."""
+    __slots__ = ("env",)
+
+    def __init__(self, env):
+        self.env = env
+
+    def __repr__(self):
+        return "<context>"
+    __str__ = __repr__
 
 
 def _sort_key(v, who):

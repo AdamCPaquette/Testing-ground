@@ -1,0 +1,82 @@
+# The Kiln REPL, written in Kiln. `python -m kiln` with no program runs this.
+#
+# Your code runs in its own context(), so the REPL's own names (ctx, entries,
+# ...) never collide with yours. Each entry is evaluated as "<repl:N>", so an
+# error inside a function defined three entries ago still quotes the right line.
+# Input continues over several lines while it is incomplete: an open bracket or
+# block, an unfinished string, or a trailing operator.
+
+let HELP = "commands:
+  :help          this text
+  :time <code>   run code and show how long it took
+  :load <file>   run a file in this session (its definitions stay)
+  :reset         forget everything defined so far
+  :quit          leave (so does ctrl-d)
+values print as Kiln source (strings quoted); nil prints nothing"
+
+let session = %{ctx: context(), n: 0}
+
+# Evaluate one entry, asking for more lines while the input is incomplete.
+# Returns try()'s result map, or nil at end of input.
+let evaluate = fn(text, name) {
+  while true {
+    let result = try(eval, session.ctx, text, name)
+    match result {
+      %{incomplete: true} -> {
+        let more = read_line("... ")
+        if more == nil or trim(more) == "" { return result }   # give up: show the error
+        text = text + "\n" + more
+      }
+      _ -> return result
+    }
+  }
+}
+
+let show_result = fn(result) -> match result {
+  %{ok: nil} -> nil
+  %{ok: v} -> print(repr(v))
+  %{report} -> print(report)
+}
+
+let next_name = fn() {
+  session.n = session.n + 1
+  "<repl:{session.n}>"
+}
+
+let command = fn(line) {
+  let [word, ...rest] = split(trim(line), " ")
+  let arg = trim(join(rest, " "))
+  match word {
+    ":help" -> print(HELP)
+    ":quit" | ":q" -> exit(0)
+    ":reset" -> {
+      session.ctx = context()
+      print("(fresh session)")
+    }
+    ":time" -> {
+      let start = now()
+      let result = evaluate(arg, next_name())
+      let ms = round((now() - start) * 1000, 3)
+      show_result(result)
+      print("({ms} ms)")
+    }
+    ":load" -> match try(read_file, arg) {
+      %{ok: src} -> show_result(try(eval, session.ctx, src, arg))
+      %{err} -> print(err)
+    }
+    _ -> print("unknown command {word} (try :help)")
+  }
+}
+
+print("kiln repl — :help for commands, ctrl-d to exit")
+while true {
+  let line = read_line("kn> ")
+  if line == nil { break }
+  if trim(line) == "" { continue }
+  if starts_with(trim(line), ":") {
+    command(line)
+  } else {
+    show_result(evaluate(line, next_name()))
+  }
+}
+print("")

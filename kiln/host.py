@@ -1,6 +1,6 @@
 """The outside world, as Kiln programs see it: arguments, stdin, stderr, files, exit.
 
-Every I/O builtin goes through an `Host` object, never straight to `sys`, so
+Every I/O builtin (and `now()`) goes through a `Host` object, never straight to `sys`, so
 tests (and embedders) can hand an Interpreter a fake one:
 
     Interpreter(host=Host(stdin=io.StringIO("a\\nb\\n"), argv=["x"]))
@@ -11,6 +11,7 @@ directory.
 """
 import os
 import sys
+import time
 
 
 class KilnExit(Exception):
@@ -22,9 +23,10 @@ class KilnExit(Exception):
 
 
 class Host:
-    def __init__(self, stdin=None, stdout=None, stderr=None, argv=()):
+    def __init__(self, stdin=None, stdout=None, stderr=None, argv=(), clock=None):
         self._stdin, self._stdout, self._stderr = stdin, stdout, stderr
         self.argv = list(argv)
+        self.clock = time.perf_counter if clock is None else clock
 
     # Resolved lazily so a Host made at import time still follows sys.* if
     # it is redirected later (as unittest's output capture does).
@@ -115,6 +117,7 @@ def builtins(host, need, show, KilnRuntimeError):
 
     return {
         "args": lambda: list(host.argv),
+        "now": lambda: host.clock(),          # seconds, for timing (not a calendar date)
         "read_line": read_line,
         "read_stdin": lambda: host.read_all(),
         "read_file": read_file,

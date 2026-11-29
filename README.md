@@ -13,7 +13,7 @@ python -m kiln examples/wc.kn *.md # anything after the program is its args()
 python -m kiln -e 'print(1 + 1)'   # run a snippet; add --no-check to skip the check
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
 python -m kiln check [paths]       # find mistakes without running anything
-python -m kiln                     # REPL
+python -m kiln                     # REPL (itself a Kiln program: kiln/repl.kn)
 python -m unittest discover -s tests
 ```
 
@@ -157,6 +157,7 @@ let name = read_line("name? ")              # nil at end of input
 
 | builtin | does |
 | --- | --- |
+| `now()` | seconds from a monotonic clock, for timing |
 | `args()` | the program's command-line arguments (flags like `--no-check` go *before* the program) |
 | `read_line(prompt?)` | one line of stdin without its newline, or `nil` at end of input |
 | `read_stdin()` | the rest of stdin |
@@ -173,6 +174,31 @@ All of this goes through a `Host` object (`kiln/host.py`), so an embedder or
 test can pass `Interpreter(host=Host(stdin=..., argv=[...]))`. The `kiln test`
 runner gives tests an empty stdin, and treats `exit()` in a test as a
 failure. Example: `examples/wc.kn`, a word count over `args()` or stdin.
+
+## Kiln running Kiln
+
+```kiln
+let ctx = context()                       # a fresh top-level scope (builtins + prelude only)
+eval(ctx, "let x = 20")
+eval(ctx, "x * 2 + 2")                    # 42: definitions persist in the context
+match try(eval, ctx, "x +") {
+  %{incomplete: true} -> "needs more input"
+  %{report} -> report                     # rendered error, quoting the eval'd source
+  %{ok: v} -> repr(v)                     # repr: a value as Kiln source ("quoted" strings)
+}
+```
+
+`eval(ctx, src, name?)` parses and runs `src` in the context. Errors carry
+positions in that source (named `<eval:N>`, or `name`). A context can't see
+the caller's variables, but functions and values pass freely both ways. A
+syntax error that is only due to input ending early (`1 +`, an open bracket,
+an unterminated string) has `incomplete: true`.
+
+**The REPL is written this way.** `python -m kiln` runs `kiln/repl.kn`. Each
+entry is evaluated as `<repl:N>` in a context, so the REPL's own variables
+are invisible to you. Incomplete input continues on a `...` line (a blank line
+gives up and shows the error). Values print with `repr`, and the commands are
+`:help`, `:time <code>`, `:load <file>`, `:reset` and `:quit`.
 
 ## Modules
 
@@ -218,7 +244,9 @@ match try(check, "x") {                 # try(f, args...) never raises
 }
 ```
 
-`try` returns `%{ok: v}` or `%{err, value, line, file, trace}`. `assert(c, msg?)`
+`try` returns `%{ok: v}` or `%{err, value, line, file, trace, kind, incomplete, report}`.
+`kind` is `"runtime"` or `"syntax"` (only `eval` can raise syntax errors at run
+time), and `report` is the full rendering with the snippet and call stack. `assert(c, msg?)`
 and `assert_eq(actual, expected, label?)` raise readable errors. `test(name, fn)`
 registers a test, and `python -m kiln test [paths]` runs every `*_test.kn`
 file and shows failures with source snippets, plus any output the failing
@@ -349,6 +377,7 @@ unchanged.
 | `kiln/testing.py` | the `kiln test` runner |
 | `kiln/profiler.py` | the `--profile` per-function profiler |
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |
-| `kiln/host.py` | the outside world: args, stdin, stderr, files, exit |
+| `kiln/host.py` | the outside world: args, stdin, stderr, files, exit, clock |
+| `kiln/repl.kn` | the REPL, written in Kiln on `context()`/`eval()` |
 | `kiln/__main__.py` | CLI and REPL |
 | `bench/run.py` | micro-benchmarks |

@@ -61,7 +61,7 @@ class Parser:
         if t is None:
             got = self.peek()
             want = value if value is not None else kind
-            raise KilnSyntaxError.at(got.line, f"expected {want!r}, got {got.value!r}")
+            raise KilnSyntaxError.at(got.line, f"expected {want!r}, got {_describe(got)}")
         return t
 
     # -- statements ------------------------------------------------------
@@ -270,7 +270,7 @@ class Parser:
             return A.Import(path.value, t.line)
         if self.match("KW", "fn"):
             return self.fn_rest()
-        raise KilnSyntaxError.at(t.line, f"unexpected {t.value!r}")
+        raise KilnSyntaxError.at(t.line, f"unexpected {_describe(t)}")
 
     def template(self, t):
         """`"total: {a + b}!"` -> Template(["total: ", <a + b>, "!"])."""
@@ -415,6 +415,11 @@ def pattern_names(p):
     if isinstance(p, A.PMap):
         return set().union(*(pattern_names(sub) for _, sub in p.entries)) if p.entries else set()
     return set()
+
+
+def _describe(t):
+    """A token as error messages show it: its text, or "end of input"."""
+    return "end of input" if t.kind == "EOF" else repr(t.value)
 
 
 def parse(src: str, file: str = "<input>"):
