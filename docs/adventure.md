@@ -285,9 +285,9 @@ The first of the world's hints that isn't done yet, or nil.
 ```kiln
 let telegraph = import "telegraph"
 let g = engine.new_game(telegraph.world)
-engine.current_hint(g).do                   # -> "take telegram"
+engine.current_hint(g).fetch                # -> ["telegram"]
 engine.step(g, "take telegram")
-engine.current_hint(g).do                   # -> "take capsule"
+engine.current_hint(g).fetch                # -> ["capsule"]
 ```
 
 #### `engine.hint_commands(g)`

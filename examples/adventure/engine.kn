@@ -647,12 +647,17 @@ let restore = fn(world, text) {
 # -- hints (turn 45) -------------------------------------------------------------------
 #
 # A world may list `hints`, in the order a player needs them, each
-#   %{until, say, at?, do?}
+#   %{until, say, fetch?, at?, do?}
 # `until` is a flag name or fn(g) -> bool, true once the hint is done; `say`
 # is a nudge (text, or fn(g) -> text); `at` is the room it happens in and
 # `do` the command that does it. `hint` (which doesn't spend a move) shows the
 # first hint not yet done. Asked for the same hint twice, it spells it out:
 # the way to `at` from where you are, then the command.
+#
+# `fetch` (turn 46) lists items the hint needs in hand. Each one not carried
+# is fetched first from wherever it lies *now*, so a hint still works after
+# the player has carried something off and dropped it somewhere else. A
+# hint that is only about picking something up is just `fetch`.
 
 # The exits to take, in order, to get from where you are to room `to` by ways
 # that are open now: [] if you're there, nil if there's no way. Shortest first,
@@ -662,10 +667,12 @@ let restore = fn(world, text) {
 #   engine.route(g, "boiler")    # -> ["down", "east"]
 #   engine.route(g, "loft")      # -> nil
 #   engine.route(g, "counter")   # -> []
-let route = fn(g, to) {
+let route = fn(g, to) -> _route(g, g.room, to)
+
+let _route = fn(g, from, to) {
   let how = %{}
-  how[g.room] = []
-  let queue = [g.room]
+  how[from] = []
+  let queue = [from]
   let i = 0
   while i < len(queue) {
     let room = queue[i]
@@ -688,9 +695,9 @@ let _done = fn(g, h) -> if type(h.until) == "fn" { h.until(g) == true } else { f
 # The first of the world's hints that isn't done yet, or nil.
 #   let telegraph = import "telegraph"
 #   let g = engine.new_game(telegraph.world)
-#   engine.current_hint(g).do                   # -> "take telegram"
+#   engine.current_hint(g).fetch                # -> ["telegram"]
 #   engine.step(g, "take telegram")
-#   engine.current_hint(g).do                   # -> "take capsule"
+#   engine.current_hint(g).fetch                # -> ["capsule"]
 let current_hint = fn(g) -> find(g.world.hints or [], fn(h) -> not _done(g, h))
 
 # The commands that carry out the current hint from here: the route to its
@@ -702,9 +709,44 @@ let current_hint = fn(g) -> find(g.world.hints or [], fn(h) -> not _done(g, h))
 let hint_commands = fn(g) {
   let h = current_hint(g)
   if h == nil { return nil }
-  let way = if h.at == nil { [] } else { route(g, h.at) }
-  if way == nil { return nil }
-  [...way, ...(if h.do == nil { [] } else { [h.do] })]
+  match _plan(g, h) {
+    %{steps} -> flat_map(steps, fn(st) -> [...st.way, ...(if st.do == nil { [] } else { [st.do] })])
+    _ -> nil
+  }
+}
+
+# The word to type for an item: the last word of its name if that's one of
+# its words ("an iron key" -> "key"), or else its first word.
+let _word = fn(g, id) {
+  let it = g.world.items[id]
+  let last = split(it.name, " ")[-1]
+  if contains(it.words, last) { last } else { it.words[0] }
+}
+
+# The room an item lies in now, or nil (carried, used up, or not found yet).
+let _lying = fn(g, id) -> find(keys(g.items), fn(room) -> contains(g.items[room], id))
+
+# How to carry out hint `h` from here: %{steps: [%{way, room, do}]}, or
+# %{blocked: room} when a room it needs can't be reached now, or
+# %{missing: item} when an item it needs is nowhere to be picked up.
+let _plan = fn(g, h) {
+  let goals = []
+  for id in h.fetch or [] {
+    if carrying(g, id) { continue }
+    let room = _lying(g, id)
+    if room == nil { return %{missing: id} }
+    push(goals, [room, "take {_word(g, id)}"])
+  }
+  if h.at != nil or h.do != nil { push(goals, [h.at, h.do]) }
+  let here = g.room
+  let steps = []
+  for [room, act] in goals {
+    let way = if room == nil { [] } else { _route(g, here, room) }
+    if way == nil { return %{blocked: room} }
+    push(steps, %{way, room, do: act})
+    if room != nil { here = room }
+  }
+  %{steps}
 }
 
 let _hint = fn(g) {
@@ -715,18 +757,31 @@ let _hint = fn(g) {
   g.hinted = h.say
   let say = _text(g, h.say)
   if not again { return "Hint: {say} (Ask again for more.)" }
-  let way = if h.at == nil or h.at == g.room { [] } else { route(g, h.at) }
-  let parts = match way {
-    nil -> ["find a way back to {g.world.rooms[h.at].name}"]
-    [] -> []
-    ways -> ["go {join(ways, ", ")} to {g.world.rooms[h.at].name}"]
+  let plan = _plan(g, h)
+  let parts = match plan {
+    %{blocked} -> {
+      # Spell out what's still possible: the way to the room you can't reach.
+      let ps = ["find a way back to {g.world.rooms[blocked].name}"]
+      let act = if blocked == h.at { h.do } else {
+        let id = find(h.fetch or [], fn(i) -> _lying(g, i) == blocked)
+        "take {_word(g, id)}"
+      }
+      if act != nil { push(ps, "type `{act}`") }
+      ps
+    }
+    %{missing} -> ["find {g.world.items[missing].name}"]
+    %{steps} -> flat_map(steps, fn(st) {
+      let go = if len(st.way) == 0 { [] } else { ["go {join(st.way, ", ")} to {g.world.rooms[st.room].name}"] }
+      [...go, ...(if st.do == nil { [] } else { ["type `{st.do}`"] })]
+    })
   }
-  if h.do != nil { push(parts, "type `{h.do}`") }
   match parts {
     [] -> "Hint: {say}"
     _ -> {
       let text = join(parts, ", then ")
-      "Hint: {say} In full: {upper(slice(text, 0, 1))}{slice(text, 1)}."
+      # The way may be shut for good: say how to go back (turn 46).
+      let shut = if has(plan, "blocked") { " If the way is shut for good, `undo` can take you back." } else { "" }
+      "Hint: {say} In full: {upper(slice(text, 0, 1))}{slice(text, 1)}.{shut}"
     }
   }
 }

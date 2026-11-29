@@ -132,16 +132,24 @@ let tick = fn(g) -> match g.moves {
 # Hints (turn 45): `hint` shows the first not done, and spells it out (the
 # way there, then the command) if you ask again. The way changes with the
 # tide: before it turns the cave is the way into the boathouse.
+#
+# The oil comes first (turn 46): the tide won't wait, and a player who has
+# wandered into the boathouse shouldn't be sent back out for the tinderbox
+# while the cave floods behind them. Found by playing random openings and
+# then following the hints (tests/kiln/hints_test.kn).
 let hints = [
-  %{until: fn(g) -> carrying(g, "tinderbox"), at: "cottage", do: "take tinderbox",
-    say: "You'll need a spark. What's by the fire at home?"},
-  %{until: fn(g) -> carrying(g, "oil") or flag(g, "lamp_filled"), at: "boathouse", do: "take oil",
+  %{until: fn(g) -> carrying(g, "oil") or flag(g, "lamp_filled"), fetch: ["oil"],
     say: "The lamp is dry. Your father keeps oil in the boathouse, and the sea cave goes there while the tide is out."},
-  %{until: fn(g) -> flag(g, "boathouse_open") or flag(g, "lamp_filled"), at: "boathouse", do: "unbar door",
+  # Unbarring is only for getting the oil out: carried out through the
+  # cave, it isn't needed (and going back for it could meet the tide).
+  %{until: fn(g) -> flag(g, "boathouse_open") or flag(g, "lamp_filled") or (carrying(g, "oil") and g.room != "boathouse"),
+    at: "boathouse", do: "unbar door",
     say: "The boathouse door is barred, but only from the inside."},
-  %{until: "lamp_filled", at: "lamp_room", do: "fill lamp with oil",
+  %{until: fn(g) -> carrying(g, "tinderbox"), fetch: ["tinderbox"],
+    say: "You'll need a spark. What's by the fire at home?"},
+  %{until: "lamp_filled", fetch: ["oil"], at: "lamp_room", do: "fill lamp with oil",
     say: "Take the oil up to the great lamp."},
-  %{until: fn(g) -> g.over, at: "lamp_room", do: "light lamp",
+  %{until: fn(g) -> g.over, fetch: ["tinderbox"], at: "lamp_room", do: "light lamp",
     say: "Now strike a light."},
 ]
 

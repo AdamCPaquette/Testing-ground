@@ -262,14 +262,25 @@ Hint: A pigeon can't carry a whole form loose. Something in the sorting room is 
 Hint: ... In full: Go up, north to The Sorting Room, then type `take capsule`.
 ```
 
-- A world lists its `hints` in order, as `%{until, say, at, do}`:
+- A world lists its `hints` in order, as `%{until, say, fetch, at, do}`:
   - `until` is a flag, or a test of the game.
+  - `fetch` lists the items the hint needs in hand. Each one is fetched
+    from wherever it lies *now*, so the hints still work after you've
+    carried something off and dropped it. A hint that is only about
+    picking something up is just `fetch`.
   - `at` is the hint's room, and `do` the command.
 - `engine.route(g, room)` finds the way, using only exits that are open
-  now. When the tide has cut you off it says so.
+  now. When the tide has cut you off it says so, and suggests `undo`.
 - `tests/kiln/hints_test.kn` plays all three games by doing nothing but
   what the hints say, and each must reach its best ending. Each hint has
   to be finished by its own command, in order.
+- It also plays random openings with `prop`, then follows the hints one
+  command at a time. The hints must finish the game without a refused
+  command, or stop only at a real dead end (the tide in, with the oil
+  still behind the barred boathouse door). This found three hint bugs: a
+  dropped item sent you to where it used to be, the Keeper's Light sent
+  you away from the boathouse for the tinderbox as the tide turned, and
+  it asked you to go back and unbar a door you no longer needed.
 
 **Maps are property-tested.** `tests/kiln/map_prop_test.kn` uses `prop` to
 build random worlds: up to 8 rooms, compass and non-compass exits, and some
