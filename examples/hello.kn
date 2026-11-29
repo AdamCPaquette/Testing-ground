@@ -1,0 +1,22 @@
+# A tour of Kiln's core.
+let greet = fn(name) -> "hello, " + name
+print(greet("world"))
+
+let make_counter = fn() {
+  let n = 0
+  fn() { n = n + 1; n }
+}
+let tick = make_counter()
+tick(); tick()
+print("ticks:", tick())
+
+let fizz = fn(n) {
+  if n % 15 == 0 { "FizzBuzz" }
+  else if n % 3 == 0 { "Fizz" }
+  else if n % 5 == 0 { "Buzz" }
+  else { str(n) }
+}
+let out = []
+let i = 1
+while i <= 15 { push(out, fizz(i)); i = i + 1 }
+print(out)
