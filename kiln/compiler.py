@@ -429,13 +429,15 @@ def _if(n, tail=False):
 # Loops evaluate to the value of their last completed iteration, or to the
 # value given to `break` (nil for a bare `break`).
 def _while(n):
-    cond, body = code(n.cond), code(n.body)
+    cond, body, line = code(n.cond), code(n.body), n.line
     def run(it, env):
         result = None
         while True:
             c = cond(it, env)
             if c is None or c is False:
                 return result
+            if it.steps_left is not None:
+                it.tick(line)
             try:
                 result = body(it, env)
             except _BreakSignal as b:
@@ -455,6 +457,8 @@ def _for(n):
             raise KilnRuntimeError.at(line, f"cannot iterate over {type_name(xs)} {show(xs)}")
         result = None
         for item in list(xs):                 # snapshot: pushing inside the loop is safe
+            if it.steps_left is not None:
+                it.tick(line)
             scope = Env(env)                  # fresh binding per iteration, so closures capture it
             if plain:
                 if var != "_":

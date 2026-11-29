@@ -280,6 +280,7 @@ def bind(pattern, value, env, line=0):
 class Interpreter:
     def __init__(self, out=None, profiler=None, host=None):
         self.depth = 0
+        self.steps_left = self.steps_limit = None   # set only while a step-limited eval() runs
         self.host = Host() if host is None else host   # stdin, stderr, files, args: see kiln/host.py
         self.profiler = None   # set after the prelude loads, so it isn't profiled
         self.tests = []      # (name, fn) registered by test(); see kiln.testing
@@ -488,8 +489,27 @@ class Interpreter:
         """context() / eval(ctx, src, name?): run Kiln source from Kiln."""
         count = [0]
 
-        def context():
-            return Context(Env(self.builtins))
+        # Sandbox roots: id(root) -> (root, capabilities). The interpreter's own
+        # builtins have every capability and aren't listed.
+        self._sandboxes = {}
+
+        def context_builtin(root, caps, limit):
+            def context(opts=None):
+                if opts is None:                      # same rights as the caller's context
+                    return Context(Env(root), root, limit)
+                allow, steps = _sandbox_options(opts)
+                new_caps = caps & allow
+                new_limit = steps if limit is None else (limit if steps is None else min(limit, steps))
+                box = Env()
+                box.vars = dict(root.vars)
+                for group, names in CAPABILITIES.items():
+                    if group not in new_caps:
+                        for name in names:
+                            box.vars[name] = _denied(name, group)
+                box.vars["context"] = context_builtin(box, new_caps, new_limit)
+                self._sandboxes[id(box)] = (box, new_caps)
+                return Context(Env(box), box, new_limit)
+            return Builtin("context", context)
 
         def eval_(ctx, src, name=None):
             if not isinstance(ctx, Context):
@@ -504,12 +524,18 @@ class Interpreter:
             except KilnSyntaxError as e:
                 e.incomplete = _incomplete(e, src)
                 raise
+            saved = self.steps_left
+            budget = ctx.steps if saved is None else (saved if ctx.steps is None else min(saved, ctx.steps))
+            self.steps_left, self.steps_limit = budget, (ctx.steps or self.steps_limit)
             try:
                 return self.eval_Block(tree, ctx.env, new_scope=False)
             except _ReturnSignal as r:            # a top-level return ends just this source
                 return r.value
             except (_BreakSignal, _ContinueSignal) as sig:
                 raise _stray(sig) from None
+            finally:                              # an outer budget pays for what this eval used
+                used = 0 if budget is None else budget - self.steps_left
+                self.steps_left = None if saved is None else saved - used
 
         def capture(f, *args):
             """Call f(...args) with print() collected instead of shown (turn 17).
@@ -524,7 +550,15 @@ class Interpreter:
             finally:
                 self.output = saved
 
-        return {"context": context, "eval": eval_, "repr": repr_, "capture": capture}
+        return {"context": context_builtin(self.builtins, frozenset(CAPABILITIES), None).func,
+                "eval": eval_, "repr": repr_, "capture": capture}
+
+    def tick(self, line):
+        """One step of a step-limited eval(): a call or a loop iteration."""
+        self.steps_left -= 1
+        if self.steps_left < 0:
+            raise KilnRuntimeError.at(line, f"step limit exceeded: this context allows {self.steps_limit:,} steps "
+                                            "(calls and loop iterations) per eval")
 
     def run(self, src, file="<input>"):
         self.depth = 0
@@ -557,15 +591,26 @@ class Interpreter:
         path = resolve_module(n.path, importer)
         if path is None:
             raise KilnRuntimeError.at(n.line, f"cannot find module \"{n.path}\"")
-        if path in self.modules:
-            return self.modules[path]
+        # Inside a sandbox, `import` needs the "import" capability, and the
+        # module runs over the sandbox's (restricted) builtins, cached apart.
+        root = env
+        while root.parent is not None:
+            root = root.parent
+        key = path
+        if root is not self.builtins:
+            box = self._sandboxes.get(id(root))
+            if box is not None and "import" not in box[1]:
+                raise KilnRuntimeError.at(n.line, 'import is not allowed in this context (needs "import")')
+            key = (id(root), path)
+        if key in self.modules:
+            return self.modules[key]
         if path in self.loading:
             cycle = self.loading[self.loading.index(path):] + [path]
             names = " -> ".join(os.path.relpath(p) for p in cycle)
             raise KilnRuntimeError.at(n.line, f"import cycle: {names}")
         with open(path) as f:
             src = f.read()
-        module_env = Env(self.builtins)       # a module sees builtins + prelude, not our globals
+        module_env = Env(root if key != path else self.builtins)   # builtins + prelude, not our globals
         self.loading.append(path)
         try:
             self.eval_Block(parse(src, os.path.relpath(path)), module_env, new_scope=False)
@@ -576,7 +621,7 @@ class Interpreter:
             raise
         finally:
             self.loading.pop()
-        self.modules[path] = exports = module_exports(module_env)
+        self.modules[key] = exports = module_exports(module_env)
         return exports
 
     def call(self, callee, args, line):
@@ -585,6 +630,8 @@ class Interpreter:
         if self.depth >= MAX_DEPTH:
             raise KilnRuntimeError.at(line, f"stack overflow: more than {MAX_DEPTH} nested calls"
                                             f" (runaway recursion in {callee.name}?)")
+        if self.steps_left is not None:
+            self.tick(line)
         self.depth += 1
         prof = self.profiler
         if prof is not None:
@@ -658,6 +705,28 @@ def error_value(e):
     }
 
 
+def _sandbox_options(opts):
+    if not isinstance(opts, dict):
+        raise KilnRuntimeError(f"context() options must be a map like %{{allow: [\"files\"], steps: 10000}}, got {repr_(opts)}")
+    unknown = set(opts) - {"allow", "steps"}
+    if unknown:
+        raise KilnRuntimeError(f"context(): unknown option {repr_(sorted(map(str, unknown))[0])} (use allow, steps)")
+    allow = opts.get("allow", [])
+    if not isinstance(allow, list) or any(g not in CAPABILITIES for g in allow):
+        groups = ", ".join(CAPABILITIES)
+        raise KilnRuntimeError(f"context(): allow must list capabilities from: {groups}; got {repr_(allow)}")
+    steps = opts.get("steps")
+    if steps is not None and (isinstance(steps, bool) or not isinstance(steps, int) or steps < 1):
+        raise KilnRuntimeError(f"context(): steps must be a positive integer, got {repr_(steps)}")
+    return frozenset(allow), steps
+
+
+def _denied(name, group):
+    def stub(*_args):
+        raise KilnRuntimeError(f'{name}() is not allowed in this context (needs "{group}")')
+    return Builtin(name, stub)
+
+
 def _incomplete(e, src):
     """Did parsing fail only because the source stopped too early?"""
     if e.msg.startswith(("unterminated string", "unclosed '{' in string")):
@@ -669,12 +738,25 @@ def _incomplete(e, src):
     return int(pos) == len(lines) and getattr(pos, "col", -1) == len(lines[-1])
 
 
-class Context:
-    """A separate top-level scope for eval(): its own globals, our builtins."""
-    __slots__ = ("env",)
+# What a sandboxed context can be granted (turn 18). Each group names the
+# builtins it unlocks; "import" is the `import` syntax.
+CAPABILITIES = {
+    "files": ("read_file", "write_file", "append_file", "exists", "is_dir", "list_dir"),
+    "stdio": ("read_line", "read_stdin", "eprint"),
+    "process": ("exit", "args"),
+    "clock": ("now",),
+    "import": (),
+}
 
-    def __init__(self, env):
-        self.env = env
+
+class Context:
+    """A separate top-level scope for eval(): its own globals over a root of
+    builtins. `root` is the interpreter's builtins, or a sandbox's restricted
+    copy of them; `steps` caps the work one eval() may do (None: no cap)."""
+    __slots__ = ("env", "root", "steps")
+
+    def __init__(self, env, root, steps=None):
+        self.env, self.root, self.steps = env, root, steps
 
     def __repr__(self):
         return "<context>"

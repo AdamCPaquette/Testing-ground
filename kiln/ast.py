@@ -35,7 +35,7 @@ class Block: body: list = field(default_factory=list)
 @dataclass
 class If: cond: object; then: object; else_: object = None
 @dataclass
-class While: cond: object; body: object
+class While: cond: object; body: object; line: int = 0
 @dataclass
 class FnLit: params: list; body: object; name: str = "<anon>"; line: int = 0
 @dataclass

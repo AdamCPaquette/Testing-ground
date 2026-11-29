@@ -176,6 +176,29 @@ capture(fn() -> eval(ctx, "print(\"the answer is\", secret); secret + 1"))
 => %{value: 43, output: ["the answer is 42"]}
 ```
 
+## Sandboxes
+
+Give `context` options and it becomes a sandbox: it gets only the capability
+groups you `allow` (files, stdio, process, clock, import), and each `eval`
+gets a budget of `steps` (calls plus loop iterations).
+
+```kiln
+let box = context(%{steps: 10_000})
+let attempts = ["sum(range(10))", "write_file(\"x.txt\", \"hi\")", "while true \{ nil \}"]
+for src in attempts {
+  match try(eval, box, src) {
+    %{ok: v} -> print("ok:     {v}")
+    %{err} -> print("denied: {err}")
+  }
+}
+```
+
+```text
+ok:     45
+denied: write_file() is not allowed in this context (needs "files")
+denied: step limit exceeded: this context allows 10,000 steps (calls and loop iterations) per eval
+```
+
 ## Property testing
 
 The `prop` module generates inputs and shrinks failures to a minimal case.

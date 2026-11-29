@@ -251,7 +251,7 @@ class Parser:
             return self.if_rest()
         if self.match("KW", "while"):
             cond = self.expr()
-            return A.While(cond, self.block())
+            return A.While(cond, self.block(), t.line)
         if self.match("KW", "for"):
             var = self.pattern()
             self.expect("KW", "in")

@@ -3,6 +3,7 @@
 #   python -m kiln notebook tour.kn              # writes tour.md
 #   python -m kiln notebook tour.kn -o out.md
 #   python -m kiln notebook tour.kn --check      # exit 1 if tour.md is stale
+#   python -m kiln notebook --safe untrusted.kn  # cells run sandboxed (see SAFE)
 #
 # A line starting with `# %%` begins a cell, and the rest of that line is the
 # cell's title. Comment lines at the top of a cell are prose (Markdown) and
@@ -16,18 +17,27 @@
 # (`tour.kn#cell3`), so errors in functions defined by earlier cells still
 # quote the right text.
 
-let USAGE = "usage: python -m kiln notebook <file.kn> [-o out.md | --check]"
+let USAGE = "usage: python -m kiln notebook [--safe] <file.kn> [-o out.md | --check]"
+
+# --safe: cells may import modules (which run sandboxed too) but can't touch
+# files, stdin/stderr, the process or the clock, and each cell gets a budget
+# of steps (calls + loop iterations), so a runaway cell fails instead of hanging.
+let SAFE = %{allow: ["import"], steps: 1_000_000}
 
 let md_path = fn(p) -> if ends_with(p, ".kn") { slice(p, 0, -3) + ".md" } else { p + ".md" }
 
-let options = fn(argv) -> match argv {
-  [src] -> %{src, out: md_path(src), check: false}
-  [src, "-o", out] -> %{src, out, check: false}
-  [src, "--check"] -> %{src, out: md_path(src), check: true}
-  _ -> {
-    eprint(USAGE)
-    exit(2)
+let options = fn(argv) {
+  let safe = contains(argv, "--safe")
+  let opts = match filter(argv, fn(a) -> a != "--safe") {
+    [src] -> %{src, out: md_path(src), check: false}
+    [src, "-o", out] -> %{src, out, check: false}
+    [src, "--check"] -> %{src, out: md_path(src), check: true}
+    _ -> {
+      eprint(USAGE)
+      exit(2)
+    }
   }
+  %{...opts, safe}
 }
 
 let _blank = fn(line) -> trim(line) == ""
@@ -78,8 +88,8 @@ let ends_with_let = fn(code) {
 }
 
 # Run every cell; -> %{markdown, cells, errors}
-let render = fn(path, text) {
-  let ctx = context()
+let render = fn(path, text, safe) {
+  let ctx = if safe { context(SAFE) } else { context() }
   let parts = []
   let errors = 0
   let cells = split_cells(text)
@@ -117,7 +127,7 @@ let main = fn(argv) {
       exit(1)
     }
   }
-  let %{markdown, cells, errors} = render(opts.src, text)
+  let %{markdown, cells, errors} = render(opts.src, text, opts.safe)
   let summary = "{cells} cell{if cells == 1 { "" } else { "s" }}, {errors} error{if errors == 1 { "" } else { "s" }}"
   if opts.check {
     let current = match try(read_file, opts.out) { %{ok: t} -> t, _ -> nil }

@@ -87,6 +87,19 @@ let ctx = context()
 eval(ctx, "let secret = 6 * 7")
 capture(fn() -> eval(ctx, "print(\"the answer is\", secret); secret + 1"))
 
+# %% Sandboxes
+# Give `context` options and it becomes a sandbox: it gets only the capability
+# groups you `allow` (files, stdio, process, clock, import), and each `eval`
+# gets a budget of `steps` (calls plus loop iterations).
+let box = context(%{steps: 10_000})
+let attempts = ["sum(range(10))", "write_file(\"x.txt\", \"hi\")", "while true \{ nil \}"]
+for src in attempts {
+  match try(eval, box, src) {
+    %{ok: v} -> print("ok:     {v}")
+    %{err} -> print("denied: {err}")
+  }
+}
+
 # %% Property testing
 # The `prop` module generates inputs and shrinks failures to a minimal case.
 # Here is a deliberately false claim: every list is already sorted.

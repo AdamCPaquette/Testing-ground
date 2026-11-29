@@ -184,7 +184,8 @@ title (`# %% Title`), its leading comments as Markdown prose, its code, and
 what it printed plus its value (hidden when the cell ends with a `let`). An
 error appears in place, with the file's real line numbers, and the remaining
 cells still run. `--check` exits 1 if the `.md` is stale, and `-o` picks the
-output path. The tool is a Kiln program (`kiln/notebook.kn`) built on
+output path. `--safe` runs the cells in a sandbox (see below) that may only
+`import`, with a step budget per cell. The tool is a Kiln program (`kiln/notebook.kn`) built on
 `context`, `eval`, `try` and **`capture(f, ...args)`**, which runs `f` with
 `print` collected and returns `%{value, output}`.
 
@@ -216,6 +217,39 @@ entry is evaluated as `<repl:N>` in a context, so the REPL's own variables
 are invisible to you. Incomplete input continues on a `...` line (a blank line
 gives up and shows the error). Values print with `repr`, and the commands are
 `:help`, `:time <code>`, `:load <file>`, `:reset` and `:quit`.
+
+### Sandboxes
+
+```kiln
+let box = context(%{allow: ["import"], steps: 100_000})
+eval(box, "import \"json\"")             # fine: allowed, and the module runs sandboxed too
+try(eval, box, "read_file(\"secrets\")").err   # read_file() is not allowed in this context (needs "files")
+try(eval, box, "while true \{ nil \}").err     # step limit exceeded: ... 100,000 steps ...
+```
+
+Passing options to `context` makes a sandbox, and a sandbox **denies by
+default**. It only gets the capability groups in `allow`:
+
+| group | unlocks |
+| --- | --- |
+| `files` | `read_file write_file append_file exists is_dir list_dir` |
+| `stdio` | `read_line read_stdin eprint` |
+| `process` | `exit args` |
+| `clock` | `now` |
+| `import` | the `import` syntax |
+
+Denied builtins still exist, but calling one raises a catchable error that
+names the missing group. **Rights only narrow.** `context()` inside a sandbox
+gets the sandbox's rights, `context(%{allow: ...})` there gets the
+intersection, and a module imported from a sandbox runs over the sandbox's
+builtins (and is cached separately from normal imports). `steps` caps each
+`eval` at that many calls plus loop iterations. Nested budgets take the
+smaller limit, and the inner eval's usage is charged to the outer one, so a
+runaway snippet fails reproducibly instead of hanging. The budget applies
+while `eval` runs; a function that escapes the sandbox and is called later
+runs unmetered. Rights travel with functions: a function made outside, such
+as `read_file` itself, keeps its rights when sandboxed code calls it, so
+handing one in is a deliberate grant.
 
 ## Modules
 
