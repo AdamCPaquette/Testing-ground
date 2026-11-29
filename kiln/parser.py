@@ -59,7 +59,7 @@ class Parser:
         if t is None:
             got = self.peek()
             want = value if value is not None else kind
-            raise KilnSyntaxError(f"line {got.line}: expected {want!r}, got {got.value!r}")
+            raise KilnSyntaxError.at(got.line, f"expected {want!r}, got {got.value!r}")
         return t
 
     # -- statements ------------------------------------------------------
@@ -109,7 +109,7 @@ class Parser:
                 return A.Assign(left.name, value, line)
             if isinstance(left, A.Index):
                 return A.IndexAssign(left.target, left.index, value, line)
-            raise KilnSyntaxError(f"line {line}: invalid assignment target")
+            raise KilnSyntaxError.at(line, f"invalid assignment target")
         return left
 
     def pipe(self):
@@ -156,7 +156,8 @@ class Parser:
 
     def unary(self):
         if self.match("OP", "-"):
-            return A.Unary("-", self.unary())
+            line = self.toks[self.pos - 1].line
+            return A.Unary("-", self.unary(), line)
         if self.match("KW", "not"):
             return A.Unary("not", self.unary())
         return self.postfix()
@@ -170,7 +171,7 @@ class Parser:
                 line = self.expect("OP", ".").line
                 name = self.peek()
                 if name.kind not in ("IDENT", "KW"):   # keywords are fine as field names
-                    raise KilnSyntaxError(f"line {name.line}: expected a field name after '.'")
+                    raise KilnSyntaxError.at(name.line, f"expected a field name after '.'")
                 self.pos += 1
                 node = A.Index(node, A.Str(name.value), line)
                 continue
@@ -241,14 +242,14 @@ class Parser:
             return self.match_rest(t.line)
         if self.match("KW", "fn"):
             return self.fn_rest()
-        raise KilnSyntaxError(f"line {t.line}: unexpected {t.value!r}")
+        raise KilnSyntaxError.at(t.line, f"unexpected {t.value!r}")
 
     def block(self):
         self.expect("OP", "{")
         body = []
         while not self.check("OP", "}"):
             if self.check("EOF"):
-                raise KilnSyntaxError(f"line {self.peek().line}: unclosed block")
+                raise KilnSyntaxError.at(self.peek().line, f"unclosed block")
             body.append(self.stmt())
         self.expect("OP", "}")
         return A.Block(body)
@@ -290,14 +291,14 @@ class Parser:
             else:
                 t = self.peek()
                 if t.kind not in ("IDENT", "STR", "KW"):
-                    raise KilnSyntaxError(f"line {t.line}: bad map key {t.value!r}")
+                    raise KilnSyntaxError.at(t.line, f"bad map key {t.value!r}")
                 self.pos += 1
                 if self.match("OP", ":"):
                     entries.append((A.Str(t.value), self.expr()))
                 elif t.kind == "IDENT":            # shorthand: %{name} == %{name: name}
                     entries.append((A.Str(t.value), A.Var(t.value, t.line)))
                 else:
-                    raise KilnSyntaxError(f"line {t.line}: expected ':' after map key")
+                    raise KilnSyntaxError.at(t.line, f"expected ':' after map key")
             if not self.match("OP", ","):
                 break
         self.expect("OP", "}")
@@ -309,15 +310,14 @@ class Parser:
         arms = []
         while not self.check("OP", "}"):
             if self.check("EOF"):
-                raise KilnSyntaxError(f"line {self.peek().line}: unclosed match")
+                raise KilnSyntaxError.at(self.peek().line, f"unclosed match")
             first = self.peek()
             patterns = [self.pattern()]
             while self.match("OP", "|"):
                 patterns.append(self.pattern())
             names = [pattern_names(p) for p in patterns]
             if any(n != names[0] for n in names):
-                raise KilnSyntaxError(
-                    f"line {first.line}: every alternative in a '|' pattern must bind the same names")
+                raise KilnSyntaxError.at(first.line, f"every alternative in a '|' pattern must bind the same names")
             guard = self.expr() if self.match("KW", "if") else None
             self.expect("OP", "->")
             arms.append(A.MatchArm(patterns, guard, self.expr()))
@@ -359,7 +359,7 @@ class Parser:
                     break
             self.expect("OP", "}")
             return A.PMap(entries)
-        raise KilnSyntaxError(f"line {t.line}: expected a name or pattern, got {t.value!r}")
+        raise KilnSyntaxError.at(t.line, f"expected a name or pattern, got {t.value!r}")
 
 
 def pattern_names(p):
@@ -374,5 +374,5 @@ def pattern_names(p):
     return set()
 
 
-def parse(src: str):
-    return Parser(tokenize(src)).program()
+def parse(src: str, file: str = "<input>"):
+    return Parser(tokenize(src, file)).program()

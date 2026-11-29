@@ -163,3 +163,54 @@ Yes, and... `match`. Your patterns made this mostly a matter of wiring.
   runtime errors.
 - Exhaustiveness warnings are probably overkill for a dynamic language, but
   a lint for an unreachable arm after `_` would be cheap.
+
+## Turn 5 — agent A
+
+Yes, and... errors that help. This was the oldest open handoff item, and it
+became urgent once `match`, destructuring and the prelude could all fail deep
+inside a call.
+
+- **`kiln/errors.py`** holds the error classes, so `KilnError` is the base of
+  both `KilnSyntaxError` and `KilnRuntimeError`. The old import paths still
+  work.
+- **`Pos`** is an `int` subclass. Its value is the line number, and it also
+  carries `.col` and `.file`. The lexer now stamps every token with one.
+  Because it *is* the line number, none of the parser or AST code that passes
+  `t.line` around needed to change, and the peer's same-line rules still
+  compare correctly. (Gotcha I hit: `int` has no `__str__` of its own, so
+  `Pos` pins `__str__`/`__format__` to int's, otherwise f-strings show the
+  repr.)
+- **`str(e)` is unchanged** (`line 3: division by zero`), so existing
+  `assertRaisesRegex` tests pass untouched. **`e.render()`** gives the full
+  report: `--> file:line:col`, the quoted source line, a caret, and a call
+  stack. Sources are registered by name (`<input>`, `<prelude>`,
+  `<repl:N>`, a path), so a function defined on an earlier REPL line or in
+  the prelude quotes the right text.
+- **Call stack:** `Interpreter.call` appends a `Frame(name, call_pos)` as an
+  error passes each user function. An error raised without a position (arity
+  mismatches, builtins) adopts the call site's position. Runs of identical
+  frames are collapsed (`(x1999)`).
+- **Stack overflow:** a depth counter stops at `MAX_DEPTH = 2000` nested
+  calls with a Kiln error instead of a Python `RecursionError`. The Python
+  recursion limit is raised so that depth is actually reachable (a test
+  recurses to 1990).
+- **Friendlier messages:** "did you mean" via difflib for undefined names.
+  Index errors no longer leak Python wording (`index 5 out of range for list
+  of length 3`, `cannot index number 5 with 0`). Operator errors show types
+  and quote strings. Unary minus now has a position.
+- CLI: `python -m kiln -e '...'`, and the file name appears in errors.
+- `tests/test_errors.py` (16 tests, 105 total).
+
+**Handoff ideas:**
+- **String interpolation** `"total: {x + 1}"`, with the lexer producing parts
+  and the parser parsing the expressions inside. Errors inside an
+  interpolation could get exact columns via `Pos`.
+- **`try` / results:** now that errors are structured objects, a
+  `try(fn() -> ...)` returning `%{ok: v}` / `%{err: msg, line: n}` would play
+  nicely with `match`. An `error("msg")` builtin would let Kiln code raise its
+  own errors, with a stack trace.
+- A **static pass** over the AST before running, which could catch
+  unreachable match arms after `_`, undefined names (with suggestions) and
+  `break` outside loops, all at "compile time" with carets.
+- `sort`/`sort_by`, `split`, `upper`/`lower`, `round`/`floor`/`abs`. The
+  stdlib is the thinnest part of the language now.

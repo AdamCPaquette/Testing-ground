@@ -1,7 +1,15 @@
 """Tree-walking evaluator for Kiln."""
+import difflib
 import os
+import sys
 from . import ast as A
 from .parser import parse
+from .errors import KilnError, KilnRuntimeError, KilnSyntaxError, Frame
+
+# Each Kiln call costs a handful of Python frames. Give programs real headroom,
+# and turn the eventual RecursionError into a Kiln "stack overflow".
+MAX_DEPTH = 2_000
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 30_000))
 
 _PRELUDE_PATH = os.path.join(os.path.dirname(__file__), "prelude.kn")
 _prelude_ast = None
@@ -12,12 +20,8 @@ def _prelude():
     global _prelude_ast
     if _prelude_ast is None:
         with open(_PRELUDE_PATH) as f:
-            _prelude_ast = parse(f.read())
+            _prelude_ast = parse(f.read(), "<prelude>")
     return _prelude_ast
-
-
-class KilnRuntimeError(Exception):
-    pass
 
 
 class _ReturnSignal(Exception):
@@ -37,7 +41,7 @@ class _ContinueSignal(Exception):
 
 def _stray(sig):
     word = "break" if isinstance(sig, _BreakSignal) else "continue"
-    return KilnRuntimeError(f"line {sig.line}: '{word}' outside of a loop")
+    return KilnRuntimeError.at(sig.line, f"'{word}' outside of a loop")
 
 
 class Env:
@@ -58,13 +62,21 @@ class Env:
     def get(self, name, line=0):
         env = self.find(name)
         if env is None:
-            raise KilnRuntimeError(f"line {line}: undefined name '{name}'")
+            raise KilnRuntimeError.at(line, f"undefined name '{name}'{self._suggest(name)}")
         return env.vars[name]
+
+    def _suggest(self, name):
+        names, env = set(), self
+        while env is not None:
+            names.update(env.vars)
+            env = env.parent
+        close = difflib.get_close_matches(name, sorted(names), n=1, cutoff=0.7)
+        return f" (did you mean '{close[0]}'?)" if close else ""
 
     def set(self, name, value, line=0):
         env = self.find(name)
         if env is None:
-            raise KilnRuntimeError(f"line {line}: cannot assign to undefined '{name}' (use let)")
+            raise KilnRuntimeError.at(line, f"cannot assign to undefined '{name}' (use let)")
         env.vars[name] = value
 
 
@@ -153,7 +165,7 @@ def _key(k, line=0):
     """Map keys must be immutable Kiln values."""
     if k is None or isinstance(k, (str, int, float, bool)):
         return k
-    raise KilnRuntimeError(f"line {line}: a {type_name(k)} can't be a map key")
+    raise KilnRuntimeError.at(line, f"a {type_name(k)} can't be a map key")
 
 
 def _destructure(pattern, value, out):
@@ -212,13 +224,14 @@ def bind(pattern, value, env, line=0):
     out = {}
     err = _destructure(pattern, value, out)
     if err is not None:
-        raise KilnRuntimeError(f"line {line}: {err}")
+        raise KilnRuntimeError.at(line, f"{err}")
     for name, v in out.items():
         env.define(name, v)
 
 
 class Interpreter:
     def __init__(self, out=None):
+        self.depth = 0
         self.output = [] if out is None else out
         # Builtins and the Kiln-written prelude live in an outer scope, so a
         # user's top-level `let map = ...` shadows rather than clobbers them.
@@ -265,9 +278,10 @@ class Interpreter:
         for name, f in builtins.items():
             self.builtins.define(name, Builtin(name, f))
 
-    def run(self, src):
+    def run(self, src, file="<input>"):
+        self.depth = 0
         try:
-            return self.eval_Block(parse(src), self.globals, new_scope=False)
+            return self.eval_Block(parse(src, file), self.globals, new_scope=False)
         except (_BreakSignal, _ContinueSignal) as sig:
             raise _stray(sig) from None
         except _ReturnSignal as r:   # top-level return ends the program
@@ -289,7 +303,7 @@ class Interpreter:
             if isinstance(item, A.Spread):
                 v = self.eval(item.value, env)
                 if not isinstance(v, (list, str)):
-                    raise KilnRuntimeError(f"line {item.line}: cannot spread {type_name(v)} into a list")
+                    raise KilnRuntimeError.at(item.line, f"cannot spread {type_name(v)} into a list")
                 out.extend(v)
             else:
                 out.append(self.eval(item, env))
@@ -301,7 +315,7 @@ class Interpreter:
             if key is None:                      # ...spread
                 v = self.eval(value.value, env)
                 if not isinstance(v, dict):
-                    raise KilnRuntimeError(f"line {value.line}: cannot spread {type_name(v)} into a map")
+                    raise KilnRuntimeError.at(value.line, f"cannot spread {type_name(v)} into a map")
                 out.update(v)
             else:
                 out[_key(self.eval(key, env))] = self.eval(value, env)
@@ -332,11 +346,14 @@ class Interpreter:
             target[_key(idx, n.line)] = value
             return value
         if isinstance(target, str):
-            raise KilnRuntimeError(f"line {n.line}: strings are immutable")
-        try:
-            target[idx] = value
-        except (IndexError, TypeError) as e:
-            raise KilnRuntimeError(f"line {n.line}: bad index assignment: {e}")
+            raise KilnRuntimeError.at(n.line, f"strings are immutable")
+        if not isinstance(target, list):
+            raise KilnRuntimeError.at(n.line, f"cannot set index {repr_(idx)} on {type_name(target)} {repr_(target)}")
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            raise KilnRuntimeError.at(n.line, f"list index must be an integer, got {repr_(idx)}")
+        if not -len(target) <= idx < len(target):
+            raise KilnRuntimeError.at(n.line, f"index {idx} out of range for list of length {len(target)}")
+        target[idx] = value
         return value
 
     def eval_Index(self, n, env):
@@ -345,17 +362,18 @@ class Interpreter:
         if isinstance(target, dict):
             return target.get(_key(idx, n.line))      # missing key -> nil
         if isinstance(idx, bool) or (isinstance(target, (list, str)) and not isinstance(idx, int)):
-            raise KilnRuntimeError(f"line {n.line}: {type_name(target)} index must be an integer, got {show(idx)}")
-        try:
-            return target[idx]
-        except (IndexError, TypeError, KeyError) as e:
-            raise KilnRuntimeError(f"line {n.line}: bad index {show(idx)}: {e}")
+            raise KilnRuntimeError.at(n.line, f"{type_name(target)} index must be an integer, got {show(idx)}")
+        if not isinstance(target, (list, str)):
+            raise KilnRuntimeError.at(n.line, f"cannot index {type_name(target)} {repr_(target)} with {repr_(idx)}")
+        if not -len(target) <= idx < len(target):
+            raise KilnRuntimeError.at(n.line, f"index {idx} out of range for {type_name(target)} of length {len(target)}")
+        return target[idx]
 
     def eval_Unary(self, n, env):
         v = self.eval(n.operand, env)
         if n.op == "-":
             if not isinstance(v, (int, float)) or isinstance(v, bool):
-                raise KilnRuntimeError(f"cannot negate {show(v)}")
+                raise KilnRuntimeError.at(n.line, f"cannot negate {show(v)}")
             return -v
         return not truthy(v)
 
@@ -373,18 +391,18 @@ class Interpreter:
         if op == "+" and isinstance(a, str) and isinstance(b, str): return a + b
         if op == "+" and isinstance(a, list) and isinstance(b, list): return a + b
         if not (_num(a) and _num(b)):
-            raise KilnRuntimeError(f"line {n.line}: cannot apply '{op}' to {show(a)} and {show(b)}")
+            raise KilnRuntimeError.at(n.line, f"cannot apply '{op}' to {type_name(a)} {repr_(a)} and {type_name(b)} {repr_(b)}")
         if op == "+": return a + b
         if op == "-": return a - b
         if op == "*": return a * b
         if op == "/":
             if b == 0:
-                raise KilnRuntimeError(f"line {n.line}: division by zero")
+                raise KilnRuntimeError.at(n.line, f"division by zero")
             q = a / b
             return int(q) if isinstance(a, int) and isinstance(b, int) and a % b == 0 else q
         if op == "%":
             if b == 0:
-                raise KilnRuntimeError(f"line {n.line}: modulo by zero")
+                raise KilnRuntimeError.at(n.line, f"modulo by zero")
             return a % b
         if op == "<": return a < b
         if op == "<=": return a <= b
@@ -419,7 +437,7 @@ class Interpreter:
         elif isinstance(it, dict):
             items = list(it)        # iterating a map yields its keys
         else:
-            raise KilnRuntimeError(f"line {n.line}: cannot iterate over {type_name(it)} {show(it)}")
+            raise KilnRuntimeError.at(n.line, f"cannot iterate over {type_name(it)} {show(it)}")
         result = None
         for item in items:
             scope = Env(env)        # fresh binding per iteration, so closures capture it
@@ -441,7 +459,7 @@ class Interpreter:
                     continue
                 if arm.guard is None or truthy(self.eval(arm.guard, scope)):
                     return self.eval(arm.body, scope)
-        raise KilnRuntimeError(f"line {n.line}: no match arm fits {repr_(subject)}")
+        raise KilnRuntimeError.at(n.line, f"no match arm fits {repr_(subject)}")
 
     def eval_Break(self, n, env):
         raise _BreakSignal(None if n.value is None else self.eval(n.value, env), n.line)
@@ -472,13 +490,27 @@ class Interpreter:
 
     def call(self, callee, args, line):
         if not isinstance(callee, (Function, Builtin)):
-            raise KilnRuntimeError(f"line {line}: {show(callee)} is not callable")
+            raise KilnRuntimeError.at(line, f"{show(callee)} is not callable")
+        if self.depth >= MAX_DEPTH:
+            raise KilnRuntimeError.at(line, f"stack overflow: more than {MAX_DEPTH} nested calls"
+                                            f" (runaway recursion in {callee.name}?)")
+        self.depth += 1
         try:
             return callee(*args)
+        except KilnError as e:
+            # Errors raised without a position (arity, builtins) point at the
+            # call site; every user function the error passes through adds a frame.
+            if e.pos is None:
+                e.pos = line
+            if isinstance(callee, Function):
+                e.trace.append(Frame(callee.name, line))
+            raise
         except TypeError as e:
             if isinstance(callee, Builtin):
-                raise KilnRuntimeError(f"line {line}: {callee.name}(): {e}")
+                raise KilnRuntimeError.at(line, f"{callee.name}(): {e}") from None
             raise
+        finally:
+            self.depth -= 1
 
 
 def _eq(a, b):

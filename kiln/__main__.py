@@ -1,7 +1,12 @@
-"""`python -m kiln file.kn` runs a file; no args starts a REPL."""
+"""Command line entry point.
+
+    python -m kiln file.kn      run a file
+    python -m kiln -e 'code'    run a snippet
+    python -m kiln              start a REPL
+"""
 import sys
-from .interpreter import Interpreter, show, KilnRuntimeError
-from .lexer import KilnSyntaxError
+from .interpreter import Interpreter, show
+from .errors import KilnError
 
 
 class _Echo(list):
@@ -9,29 +14,39 @@ class _Echo(list):
         print(line)
 
 
+def _run(interp, src, name):
+    try:
+        interp.run(src, name)
+    except KilnError as e:
+        print(e.render(), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv):
     interp = Interpreter(out=_Echo())
+    if len(argv) > 2 and argv[1] == "-e":
+        return _run(interp, argv[2], "<-e>")
     if len(argv) > 1:
         with open(argv[1]) as f:
-            try:
-                interp.run(f.read())
-            except (KilnSyntaxError, KilnRuntimeError) as e:
-                print(f"error: {e}", file=sys.stderr)
-                return 1
-        return 0
+            return _run(interp, f.read(), argv[1])
     print("kiln repl — ctrl-d to exit")
+    n = 0
     while True:
         try:
             src = input("kn> ")
         except EOFError:
             print()
             return 0
+        n += 1
         try:
-            v = interp.run(src)
+            # Each entry gets its own source name, so errors inside functions
+            # defined on earlier lines still quote the right text.
+            v = interp.run(src, f"<repl:{n}>")
             if v is not None:
                 print(show(v))
-        except (KilnSyntaxError, KilnRuntimeError) as e:
-            print(f"error: {e}")
+        except KilnError as e:
+            print(e.render())
 
 
 if __name__ == "__main__":

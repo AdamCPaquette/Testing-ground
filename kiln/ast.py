@@ -15,7 +15,7 @@ class Var: name: str; line: int = 0
 @dataclass
 class ListLit: items: list
 @dataclass
-class Unary: op: str; operand: object
+class Unary: op: str; operand: object; line: int = 0
 @dataclass
 class Binary: op: str; left: object; right: object; line: int = 0
 @dataclass

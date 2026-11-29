@@ -9,6 +9,7 @@ each turn accepts what is already there and builds on it. See
 
 ```
 python -m kiln examples/hello.kn   # run a file (see examples/ for more)
+python -m kiln -e 'print(1 + 1)'   # run a snippet
 python -m kiln                     # REPL
 python -m unittest discover -s tests
 ```
@@ -81,6 +82,27 @@ let area = fn(shape) -> match shape {                 # match: patterns, | and g
   the collection first, so they are pipe-friendly. Builtins and prelude live in
   an outer scope, so a top-level `let map = ...` shadows without breaking them.
 
+## Errors
+
+Errors quote the source, point at the spot, and show the Kiln call stack
+(including frames inside the prelude):
+
+```
+error: division by zero
+  --> demo.kn:1:22
+    |
+  1 | let inv = fn(x) -> 1 / x
+    |                      ^
+call stack (innermost first):
+  in inv, called at <prelude>:7:28
+  in map, called at demo.kn:2:22
+  in f, called at demo.kn:3:2
+```
+
+Runaway recursion stops at 2,000 nested calls with a `stack overflow` error
+(repeated frames are collapsed), and a misspelt name suggests the closest
+match: `undefined name 'totl' (did you mean 'total'?)`.
+
 ## Layout
 
 | file | role |
@@ -90,4 +112,5 @@ let area = fn(shape) -> match shape {                 # match: patterns, | and g
 | `kiln/ast.py` | AST node dataclasses |
 | `kiln/interpreter.py` | tree-walking evaluator, environments, builtins |
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
+| `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
 | `kiln/__main__.py` | CLI and REPL |
