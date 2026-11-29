@@ -10,10 +10,12 @@ A test file is any `*_test.kn`. It registers tests with the `test` builtin:
 a fresh interpreter, then each registered test, and prints a report. Output a
 test prints is shown only if it fails.
 """
+import io
 import os
 from dataclasses import dataclass, field
 from .errors import KilnError, Frame
 from .interpreter import Interpreter
+from .host import Host, KilnExit
 
 
 @dataclass
@@ -38,13 +40,16 @@ def find_test_files(paths):
 
 def run_file(path):
     """Run one test file; return a list of Results (a load error counts as one failure)."""
-    interp = Interpreter()
+    # Tests get an empty stdin, so a stray read_line() returns nil instead of hanging.
+    interp = Interpreter(host=Host(stdin=io.StringIO("")))
     with open(path) as f:
         src = f.read()
     try:
         interp.run(src, path)
     except KilnError as e:
         return [Result(path, "<load>", False, e.render(), list(interp.output))]
+    except KilnExit as e:
+        return [Result(path, "<load>", False, f"the file called exit({e.code})", list(interp.output))]
     results = []
     for name, fn in interp.tests:
         start = len(interp.output)
@@ -57,6 +62,8 @@ def run_file(path):
             if e.trace and e.trace[-1].pos is None:
                 e.trace.pop()
             results.append(Result(path, name, False, e.render(), interp.output[start:]))
+        except KilnExit as e:
+            results.append(Result(path, name, False, f"the test called exit({e.code})", interp.output[start:]))
     return results
 
 

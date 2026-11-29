@@ -9,6 +9,7 @@ import sys
 from . import ast as A
 from .parser import parse
 from .errors import KilnError, KilnRuntimeError, KilnSyntaxError, Frame
+from .host import Host, KilnExit, builtins as host_builtins
 
 # Each Kiln call costs a handful of Python frames. Give programs real headroom,
 # and turn the eventual RecursionError into a Kiln "stack overflow".
@@ -276,8 +277,9 @@ def bind(pattern, value, env, line=0):
 
 
 class Interpreter:
-    def __init__(self, out=None, profiler=None):
+    def __init__(self, out=None, profiler=None, host=None):
         self.depth = 0
+        self.host = Host() if host is None else host   # stdin, stderr, files, args: see kiln/host.py
         self.profiler = None   # set after the prelude loads, so it isn't profiled
         self.tests = []      # (name, fn) registered by test(); see kiln.testing
         self.modules = {}    # realpath -> exports map (each module runs once)
@@ -476,6 +478,7 @@ class Interpreter:
             "print": print_, "len": len_, "push": push, "range": range_,
             "type": type_name, "str": show, "pop": lambda l: l.pop(),
         }
+        builtins.update(host_builtins(self.host, need, show, KilnRuntimeError))
         for name, f in builtins.items():
             self.builtins.define(name, Builtin(name, f))
 

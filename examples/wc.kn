@@ -1,0 +1,45 @@
+# wc: count lines, words and characters, like the Unix tool.
+#
+#   python -m kiln examples/wc.kn README.md COLLAB.md
+#   cat README.md | python -m kiln examples/wc.kn
+#
+# Reads the files named in args(), or stdin when there are none. A file that
+# can't be read is reported on stderr and makes the exit status 1, but the
+# others are still counted. "chars" are Unicode characters (like `wc -m`),
+# not bytes, and words are split on any whitespace, so totals can differ a
+# little from `wc` on non-ASCII text.
+
+let count = fn(text) -> %{
+  lines: len(lines(text)),
+  words: len(split(text)),
+  chars: len(text),
+}
+
+let row = fn(c, label) {
+  let cols = [c.lines, c.words, c.chars] |> map(fn(n) -> pad_left(n, 8)) |> join("")
+  "{cols}  {label}"
+}
+
+let files = args()
+if files == [] {
+  print(row(count(read_stdin()), ""))
+  exit(0)
+}
+
+let total = %{lines: 0, words: 0, chars: 0}
+let failed = false
+for path in files {
+  match try(read_file, path) {
+    %{ok: text} -> {
+      let c = count(text)
+      print(row(c, path))
+      for k in keys(total) { total[k] = total[k] + c[k] }
+    }
+    %{err} -> {
+      eprint("wc: {err}")
+      failed = true
+    }
+  }
+}
+if len(files) > 1 { print(row(total, "total")) }
+exit(if failed { 1 } else { 0 })

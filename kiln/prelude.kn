@@ -144,7 +144,8 @@ let uniq = fn(xs) {
   out
 }
 
-let lines = fn(s) -> split(s, "\n")
+# Lines of text; a single final newline doesn't make an extra empty line.
+let lines = fn(s) -> if s == "" { [] } else { split(if ends_with(s, "\n") { slice(s, 0, -1) } else { s }, "\n") }
 let chars = fn(s) -> [...s]
 let contains_text = fn(s, sub) -> index_of(s, sub) != nil
 

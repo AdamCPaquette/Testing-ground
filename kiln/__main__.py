@@ -1,7 +1,8 @@
 """Command line entry point.
 
-    python -m kiln file.kn      run a file (after `kiln check` finds no errors)
-    python -m kiln -e 'code'    run a snippet (likewise)
+    python -m kiln file.kn a b  run a file (after `kiln check` finds no errors);
+                                args() is ["a", "b"]
+    python -m kiln -e 'code' a  run a snippet (likewise)
     ... --no-check              skip that check
     ... --profile               then print time per Kiln function (stderr)
     python -m kiln test [paths] run *_test.kn files (default: tests/)
@@ -11,6 +12,7 @@
 import sys
 from .interpreter import Interpreter, show
 from .errors import KilnError
+from .host import Host, KilnExit
 
 
 class _Echo(list):
@@ -41,6 +43,8 @@ def _run(interp, src, name, checked=True):
             return status
     try:
         interp.run(src, name)
+    except KilnExit as e:
+        return e.code
     except KilnError as e:
         print(e.render(), file=sys.stderr)
         return 1
@@ -54,23 +58,27 @@ def main(argv):
     if len(argv) > 1 and argv[1] == "check":
         from .checker import main as run_check
         return run_check(argv[2:])
-    checked = "--no-check" not in argv
-    profiler = None
-    if "--profile" in argv:
-        from .profiler import Profiler
-        profiler = Profiler()
-    argv = [a for a in argv if a not in ("--no-check", "--profile")]
-    interp = Interpreter(out=_Echo(), profiler=profiler)
-    if len(argv) > 1:
-        if len(argv) > 2 and argv[1] == "-e":
-            src, name = argv[2], "<-e>"
+    # Flags come first; everything after the program is the program's args().
+    rest, checked, profiler = argv[1:], True, None
+    while rest and rest[0] in ("--no-check", "--profile"):
+        flag = rest.pop(0)
+        if flag == "--no-check":
+            checked = False
         else:
-            with open(argv[1]) as f:
-                src, name = f.read(), argv[1]
+            from .profiler import Profiler
+            profiler = Profiler()
+    if rest:
+        if rest[0] == "-e" and len(rest) > 1:
+            src, name, prog_args = rest[1], "<-e>", rest[2:]
+        else:
+            with open(rest[0]) as f:
+                src, name, prog_args = f.read(), rest[0], rest[1:]
+        interp = Interpreter(out=_Echo(), profiler=profiler, host=Host(argv=prog_args))
         status = _run(interp, src, name, checked)
         if profiler is not None:
             print(profiler.report(), file=sys.stderr)
         return status
+    interp = Interpreter(out=_Echo(), profiler=profiler)
     print("kiln repl — ctrl-d to exit")
     n = 0
     while True:
@@ -86,6 +94,8 @@ def main(argv):
             v = interp.run(src, f"<repl:{n}>")
             if v is not None:
                 print(show(v))
+        except KilnExit as e:
+            return e.code
         except KilnError as e:
             print(e.render())
 

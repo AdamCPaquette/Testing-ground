@@ -32,7 +32,7 @@ let rng = fn(seed) {
 # The next raw value: an integer in [0, 2^32).
 let next = fn(r) {
   r.state = (_A * r.state + _C) % _M
-  (r.state - r.state % _HI) / _HI           # exact integer division
+  r.state // _HI                            # the high 32 bits (`//` floors, exactly)
 }
 
 # An integer in [lo, hi], both inclusive.

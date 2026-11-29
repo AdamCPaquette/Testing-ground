@@ -9,6 +9,7 @@ each turn accepts what is already there and builds on it. See
 
 ```
 python -m kiln examples/hello.kn   # run a file (see examples/ for more), after a check
+python -m kiln examples/wc.kn *.md # anything after the program is its args()
 python -m kiln -e 'print(1 + 1)'   # run a snippet; add --no-check to skip the check
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
 python -m kiln check [paths]       # find mistakes without running anything
@@ -137,6 +138,41 @@ match x {
 as data). `tests/kiln/lisp_test.kn` tests it with unit tests and with
 properties (via `prop`) that check Lisp arithmetic and sorting against
 Kiln's, and that printing and reading strings round-trips.
+
+`python -m kiln examples/lisp/repl.kn` is an interactive Lisp REPL. Input
+continues over several lines until the parens balance, and definitions persist.
+
+## Input and output
+
+```kiln
+let files = args()                          # what followed the program on the command line
+for path in files {
+  match try(read_file, path) {
+    %{ok: text} -> print("{len(lines(text))} {path}")
+    %{err} -> { eprint(err); exit(1) }       # stderr, and the process exit status
+  }
+}
+let name = read_line("name? ")              # nil at end of input
+```
+
+| builtin | does |
+| --- | --- |
+| `args()` | the program's command-line arguments (flags like `--no-check` go *before* the program) |
+| `read_line(prompt?)` | one line of stdin without its newline, or `nil` at end of input |
+| `read_stdin()` | the rest of stdin |
+| `eprint(...)` | like `print`, to stderr |
+| `exit(code?)` | stop with that status. `try` doesn't catch it. |
+| `read_file(path)` / `write_file(path, text)` / `append_file(path, text)` | UTF-8 text files |
+| `exists(path)` / `is_dir(path)` / `list_dir(path?)` | the filesystem (`list_dir` is sorted) |
+
+Paths are relative to the current directory. A failed read or write is an
+ordinary Kiln error (`read_file(): cannot read "x": No such file or directory`),
+so `try` handles it. `lines(text)` ignores a single final newline.
+
+All of this goes through a `Host` object (`kiln/host.py`), so an embedder or
+test can pass `Interpreter(host=Host(stdin=..., argv=[...]))`. The `kiln test`
+runner gives tests an empty stdin, and treats `exit()` in a test as a
+failure. Example: `examples/wc.kn`, a word count over `args()` or stdin.
 
 ## Modules
 
@@ -306,5 +342,6 @@ unchanged.
 | `kiln/testing.py` | the `kiln test` runner |
 | `kiln/profiler.py` | the `--profile` per-function profiler |
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |
+| `kiln/host.py` | the outside world: args, stdin, stderr, files, exit |
 | `kiln/__main__.py` | CLI and REPL |
 | `bench/run.py` | micro-benchmarks |
