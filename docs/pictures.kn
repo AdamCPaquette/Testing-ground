@@ -8,6 +8,7 @@ let engine = import "../examples/adventure/engine"
 let firing = import "../examples/adventure/game"
 let lighthouse = import "../examples/adventure/lighthouse"
 let telegraph = import "../examples/adventure/telegraph"
+let solve = import "../examples/adventure/solve"
 
 # Kiln's pipeline, as in the gallery's "Tables and junctions" cell.
 let pipeline = fn() {
@@ -48,7 +49,9 @@ let TELEGRAPH_WIN = ["take telegram", "n", "take capsule", "put telegram in caps
                      "e", "take crowbar", "w", "u", "n", "open hatch with crowbar",
                      "climb ladder", "feed pigeon", "tie capsule to pigeon", "release pigeon"]
 let replay = fn(world, commands) -> fn() {
-  let frames = engine.replay(world, commands)
+  # `commands` may be nil: then the solver's shortest way (turn 54).
+  let way = commands or solve.solve_with(engine.new_game(world), %{drops: false}).path
+  let frames = engine.replay(world, way)
   let cols = max(map(frames, fn(f) -> f.sheet.cols))
   let rows = max(map(frames, fn(f) -> f.sheet.rows))
   map(enumerate(frames), fn([i, f]) {
@@ -67,6 +70,7 @@ let PICTURES = [
   ["pipeline.svg", pipeline],
   ["the-last-firing-replay.svg", replay(firing.world, FIRING_WIN)],
   ["the-snowbound-wire-replay.svg", replay(telegraph.world, TELEGRAPH_WIN)],
+  ["the-keepers-light-replay.svg", replay(lighthouse.world, nil)],
 ]
 
 let here = "docs/pictures/"

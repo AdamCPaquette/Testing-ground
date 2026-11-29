@@ -80,7 +80,7 @@ let items = %{
   clay: %{name: "a lump of clay", words: ["lump", "clay"],
           desc: "Cold, smooth, and just right for throwing."},
   key: %{name: "an iron key", words: ["small", "iron", "key"], desc: "Small, iron, a little rusty."},
-  pot: %{name: "a pot", words: ["pot", "bowl"],
+  pot: %{name: "a pot", words: ["pot", "bowl"], made: true,     # off the wheel, into your hands
          desc: fn(g) -> if flag(g, "glazed") { "Your pot, dipped in blue glaze. It looks like the sky before snow." } else { "Your pot, still grey and raw. It's a little lopsided. You like it anyway." }},
   shed: %{name: "the shed door", words: ["shed", "door", "padlock", "lock"], fixed: true,
           desc: fn(g) -> if flag(g, "shed_open") { "The door stands open." } else { "A heavy padlock holds it shut." }},

@@ -290,11 +290,12 @@ test("no dead ends: from random openings, The Last Firing and The Snowbound Wire
 
 test("moves_needed never exceeds the shortest way, from anywhere", fn() {
   let prop = import "prop"
-  assert_eq(map([firing, lighthouse, telegraph], fn(w) -> engine.moves_needed(engine.new_game(w))), [16, 12, 13])
+  assert_eq(map([firing, lighthouse, telegraph], fn(w) -> engine.moves_needed(engine.new_game(w))), [17, 12, 13])
   # (Turn 52's farthest-room walk gave [14, 12, 11]; turn 53's tour of every
   # room still to visit is tighter. The shortest ways are [19, 12, 15]. The
-  # Last Firing's key and pot aren't lying anywhere at the start, so they
-  # get no `take`: the key will need one, but the pot won't.)
+  # Last Firing's key isn't lying anywhere at the start, but it will need a
+  # `take` once it turns up; the pot is `made`, into your hands, so it never
+  # does (turn 54).)
   for world in [firing, lighthouse, telegraph] {
     let words = solve.vocabulary(world)
     prop.forall_with(%{runs: 3, max_size: 25, seed: 52}, prop.lists(prop.one_of(words)), fn(opening) {
@@ -405,4 +406,22 @@ test("the bound charges no take for a thing that isn't lying anywhere yet", fn()
   let [g, _r] = play(firing, ["e", "take matches", "w"])
   assert_eq(len(fast(g).path), 16)
   assert(engine.moves_needed(g) <= 16, engine.moves_needed(g))
+})
+
+test("made things arrive in your hands; anything else still has to be taken", fn() {
+  # Turn 54: the pot is `made`, so it never costs a take; the key isn't, so
+  # it costs one even before it's found. Without `made`, the pot would cost
+  # a take and the bound would overshoot the 16 above.
+  let [g, _r] = play(firing, ["e", "take matches", "w"])
+  let unmade = %{...firing, items: %{...firing.items, pot: %{...firing.items.pot, made: nil}}}
+  let h = engine.new_game(unmade)
+  for c in ["e", "take matches", "w"] { engine.step(h, c) }
+  assert_eq(engine.moves_needed(h), engine.moves_needed(g) + 1)
+  assert(engine.moves_needed(h) > len(fast(h).path))       # unsound without it
+  # Taking something the hints fetch pays off one of those takes: the bound
+  # drops by exactly the move spent.
+  let k = engine.new_game(firing)
+  let before = engine.moves_needed(k)
+  engine.step(k, "take lamp")
+  assert_eq(engine.moves_needed(k), before - 1)
 })

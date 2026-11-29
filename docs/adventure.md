@@ -26,7 +26,7 @@ World shape:
 ```kiln
 %{title, intro, start,
   rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs: flag | fn(g), refuse: text | fn(g)}}, items: [id]}},
-  items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
+  items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g), made?}},
   rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}],
   flags?: %{name: true}, state?: fn() -> map,
   tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
@@ -225,7 +225,9 @@ The map as text: `map_sheet`, shown.
 A playthrough as map frames (turn 44), for `draw.animate`: a new game of
 `world` runs `commands`, and there's a frame for the start and for each
 command that changed the map (the player moved, a lock opened, a mark
-moved). Every room is drawn in every frame, so the layout holds still.
+moved), and for the command that ends the game, even if the map didn't
+change (turn 54: a replay ends on "light lamp", not on the climb before it).
+Every room is drawn in every frame, so the layout holds still.
 -> [%{sheet, command, reply}], with command and reply nil for the start.
 ```kiln
 let telegraph = import "telegraph"

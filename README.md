@@ -245,11 +245,17 @@ office:
 
 **Replays.** `engine.replay(world, commands)` plays a new game and returns
 its map frames, `[%{sheet, command, reply}]`: one for the start and one for
-each command that changed the map, with every room drawn so the layout
-holds still. `docs/pictures.kn` captions each frame with its command and
-animates it. Here is the pigeon getting through:
+each command that changed the map, plus the command that ended the game,
+with every room drawn so the layout holds still. `docs/pictures.kn`
+captions each frame with its command and animates it. Here is the pigeon
+getting through:
 
 ![The Snowbound Wire's winning playthrough, replayed on its map](docs/pictures/the-snowbound-wire-replay.svg)
+
+The Keeper's Light has no written walkthrough in `docs/pictures.kn`: its
+replay is the solver's shortest way, worked out when the picture is drawn.
+
+![The Keeper's Light in 12 moves, the solver's way, replayed on its map](docs/pictures/the-keepers-light-replay.svg)
 
 **Hints.** Every game has a `hint` command, which doesn't spend a move.
 It gives a nudge first, and if you ask again it spells the hint out, with
@@ -303,8 +309,9 @@ Move 0. Dawn comes at move 50. What's left takes at least 13 more moves, so you 
   game takes. It uses the world's own `moves_needed` if it has one (The
   Keeper's Light does). Otherwise it is worked out from the hints:
   - one command for each hint not yet done;
-  - one `take` for each thing they need that is lying somewhere (a thing
-    that doesn't exist yet may arrive in your hands, as the pot does);
+  - one `take` for each thing they need that you don't carry, unless the
+    world marks it `made`: then it arrives in your hands, as the pot does
+    off the wheel. The key still costs a take before it's found.
   - the shortest walk that calls at every room still to visit, in the
     best order (`engine.tour`), counting every exit, locked or not.
 - When there are 5 moves or fewer to spare, `hint` adds "Hurry: you have

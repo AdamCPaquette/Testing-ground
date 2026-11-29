@@ -1,6 +1,7 @@
 """Turn 39: the SVG pictures in docs/pictures/ match what docs/pictures.kn draws."""
 import io
 import os
+import re
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from kiln.__main__ import main
@@ -19,7 +20,7 @@ class TestPictures(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertEqual(status, 0, err.getvalue())
-        self.assertIn("6 pictures up to date", out.getvalue())
+        self.assertIn("7 pictures up to date", out.getvalue())
 
     def test_they_are_svg_with_strokes_and_names(self):
         with open(os.path.join(ROOT, "docs", "pictures", "the-last-firing.svg"), encoding="utf-8") as f:
@@ -42,6 +43,16 @@ class TestPictures(unittest.TestCase):
         self.assertGreater(len(set(tints)), 3)                  # the player moves about
         self.assertIn("lock", frames[0])                        # the cellar and the shed are barred
         self.assertNotIn("lock", frames[-1])                    # and both are open by the end
+
+    def test_the_keepers_light_replays_the_solvers_shortest_way(self):
+        # Turn 54: no written walkthrough; the solver's 12 moves, captioned.
+        with open(os.path.join(ROOT, "docs", "pictures", "the-keepers-light-replay.svg"), encoding="utf-8") as f:
+            svg = f.read()
+        self.assertEqual(svg.count('<g class="f f'), 10)       # the start, 8 map changes, the ending
+        letters = "".join(re.findall(r">([^<])</text>", svg))      # spaces aren't drawn
+        for caption in ["unbardoor", "lightlampTHEEND"]:
+            self.assertIn(caption, letters)
+        self.assertIn("lock", svg.split('<g class="f f1">')[0])  # barred at the start
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@
 # World shape:
 #   %{title, intro, start,
 #     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs: flag | fn(g), refuse: text | fn(g)}}, items: [id]}},
-#     items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
+#     items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g), made?}},
 #     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}],
 #     flags?: %{name: true}, state?: fn() -> map,
 #     tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
@@ -546,7 +546,9 @@ let draw_map = fn(g, known) -> _draw.show(map_sheet(g, known))
 # A playthrough as map frames (turn 44), for `draw.animate`: a new game of
 # `world` runs `commands`, and there's a frame for the start and for each
 # command that changed the map (the player moved, a lock opened, a mark
-# moved). Every room is drawn in every frame, so the layout holds still.
+# moved), and for the command that ends the game, even if the map didn't
+# change (turn 54: a replay ends on "light lamp", not on the climb before it).
+# Every room is drawn in every frame, so the layout holds still.
 # -> [%{sheet, command, reply}], with command and reply nil for the start.
 #   let telegraph = import "telegraph"
 #   let frames = engine.replay(telegraph.world, ["take telegram", "n", "look", "s"])
@@ -559,7 +561,8 @@ let replay = fn(world, commands) {
     let reply = step(g, c)
     let sheet = map_sheet(g, all_rooms)
     let last = frames[-1].sheet
-    if sheet.cells != last.cells or sheet.tags != last.tags { push(frames, %{sheet, command: c, reply}) }
+    if g.over or sheet.cells != last.cells or sheet.tags != last.tags { push(frames, %{sheet, command: c, reply}) }
+    if g.over { break }
   }
   frames
 }
@@ -812,11 +815,14 @@ let moves_needed = fn(g) {
   if hints == [] { return nil }
   let open = filter(hints, fn(h) -> not _done(g, h))
   let acts = uniq(flat_map(open, fn(h) -> if h.do == nil { [] } else { [h.do] }))
-  # Only things lying somewhere now need a `take` (turn 53): one that doesn't
-  # exist yet may arrive in your hands, as the pot does off the wheel.
-  let fetch = uniq(flat_map(open, fn(h) -> h.fetch or [])) |> filter(fn(id) -> _lying(g, id) != nil)
+  # Each thing not carried needs a `take`, except one the world marks
+  # `made`: it arrives in your hands, as the pot does off the wheel (turns 53
+  # and 54). Something not lying anywhere yet (the key, still taped under
+  # the tray) still has to be picked up once it turns up.
+  let fetch = uniq(flat_map(open, fn(h) -> h.fetch or []))
+    |> filter(fn(id) -> not carrying(g, id) and not (_item(g, id).made == true and _lying(g, id) == nil))
   let rooms = [...flat_map(open, fn(h) -> if h.at == nil { [] } else { [h.at] }),
-               ...map(fetch, fn(id) -> _lying(g, id))]
+               ...flat_map(fetch, fn(id) -> match _lying(g, id) { nil -> [], room -> [room] })]
   len(acts) + len(fetch) + tour(g.world, g.room, uniq(rooms))
 }
 
