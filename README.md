@@ -11,6 +11,7 @@ each turn accepts what is already there and builds on it. See
 python -m kiln examples/hello.kn   # run a file (see examples/ for more)
 python -m kiln -e 'print(1 + 1)'   # run a snippet
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
+python -m kiln check [paths]       # find mistakes without running anything
 python -m kiln                     # REPL
 python -m unittest discover -s tests
 ```
@@ -60,6 +61,9 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 - `break`, `break value` and `continue` work in `for` and `while`. A loop
   evaluates to its `break` value, else to its last iteration's value
   (`nil` if it never ran). A `break` value must start on the same line.
+- `return`, `break` and `continue` are expressions, so they work in any
+  position: `%{err} -> return nil` in a match arm, `let v = x or return 0`,
+  `x > 4 and break x`.
 - `x |> f` calls `f(x)`; `x |> f(a, b)` calls `f(x, a, b)`. It binds looser
   than `or`, the left side evaluates first, and a pipe may start a new line.
 - Maps: `%{name: "ada", "two words": 1, [expr]: v, shorthand}`. Read with
@@ -147,6 +151,24 @@ Runaway recursion stops at 2,000 nested calls with a `stack overflow` error
 (repeated frames are collapsed), and a misspelt name suggests the closest
 match: `undefined name 'totl' (did you mean 'total'?)`.
 
+## Static checking
+
+`python -m kiln check [paths]` (directories are searched for `*.kn`) reads
+programs without running them. It reports with the same snippets and carets.
+
+- **errors:** undefined names (with suggestions), use before `let`, `break` /
+  `continue` outside a loop, and calls with the wrong number of arguments to a
+  known function (yours, the prelude's or a builtin's).
+- **warnings:** match arms after a catch-all arm, a name repeated in one pattern,
+  and unused local variables, loop variables or match bindings (a `_` prefix
+  silences these; parameters and top-level names are exempt).
+
+Scoping follows the runtime: straight-line code sees only earlier `let`s, but
+a function body sees everything its enclosing scopes define, since it runs
+later. So mutual recursion is fine, while `print(y); let y = 1` is not. The
+exit status is 1 if there are errors. Every `.kn` file in this repo checks
+clean, and a test keeps it that way.
+
 ## Layout
 
 | file | role |
@@ -158,4 +180,5 @@ match: `undefined name 'totl' (did you mean 'total'?)`.
 | `kiln/prelude.kn` | standard library written in Kiln, loaded at startup |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
 | `kiln/testing.py` | the `kiln test` runner |
+| `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |
 | `kiln/__main__.py` | CLI and REPL |

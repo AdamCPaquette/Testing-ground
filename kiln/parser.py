@@ -2,8 +2,7 @@
 
 Grammar sketch (lowest to highest precedence):
     program    := stmt* EOF
-    stmt       := 'let' IDENT '=' expr ';'? | 'return' expr? ';'?
-                | 'break' expr? ';'? | 'continue' ';'? | expr ';'?
+    stmt       := 'let' pattern '=' expr ';'? | expr ';'?
     expr       := assignment
     assignment := (IDENT | postfix '[' expr ']') '=' assignment | pipe
     pipe       := or ('|>' or)*      # x |> f(a)  ==  f(x, a);  x |> f  ==  f(x)
@@ -17,6 +16,7 @@ Grammar sketch (lowest to highest precedence):
     postfix    := primary ( '(' args ')' | '[' expr ']' )*
     primary    := NUM | STR | template | true | false | nil | IDENT | '(' expr ')' | list
                 | block | if | while | for | match | fn
+                | 'return' expr? | 'break' expr? | 'continue'
     match      := 'match' expr '{' (arm (','|';')?)* '}'
     arm        := pattern ('|' pattern)* ('if' expr)? '->' expr
     for        := 'for' pattern 'in' expr block
@@ -72,30 +72,38 @@ class Parser:
 
     def stmt(self):
         if self.match("KW", "let"):
+            at = self.peek().line
             name = self.pattern()
             self.expect("OP", "=")
             value = self.expr()
             if isinstance(value, A.FnLit) and value.name == "<anon>" and isinstance(name, str):
                 value.name = name
-            node = A.Let(name, value)
-        elif self.check("KW", "break"):
-            line = self.expect("KW", "break").line
-            node = A.Break(self.optional_value(line), line)
-        elif self.check("KW", "continue"):
-            node = A.Continue(self.expect("KW", "continue").line)
-        elif self.match("KW", "return"):
-            value = A.Nil() if self.check("OP", ";") or self.check("OP", "}") else self.expr()
-            node = A.Return(value)
+            node = A.Let(name, value, at)
         else:
             node = self.expr()
         self.match("OP", ";")
         return node
 
-    def optional_value(self, line):
+    ENDS_VALUE = (";", "}", ",", ")", "]")
+
+    def ends_value(self):
         t = self.peek()
-        if t.kind == "EOF" or t.line != line or (t.kind == "OP" and t.value in (";", "}")):
+        return t.kind == "EOF" or (t.kind == "OP" and t.value in self.ENDS_VALUE)
+
+    def optional_value(self, line):
+        if self.ends_value() or self.peek().line != line:
             return None
         return self.expr()
+
+    def jump(self, t):
+        """`return`, `break` and `continue` are expressions (of no value), so
+        they work anywhere: `%{err} -> return nil`, `let v = x or return 0`."""
+        if t.value == "continue":
+            return A.Continue(t.line)
+        if t.value == "break":
+            return A.Break(self.optional_value(t.line), t.line)
+        # A return value may start on the next line (as it always could).
+        return A.Return(A.Nil() if self.ends_value() else self.expr(), t.line)
 
     # -- expressions -----------------------------------------------------
     def expr(self):
@@ -241,6 +249,9 @@ class Parser:
             self.expect("KW", "in")
             iterable = self.expr()
             return A.For(var, iterable, self.block(), t.line)
+        if t.kind == "KW" and t.value in ("return", "break", "continue"):
+            self.pos += 1
+            return self.jump(t)
         if self.match("KW", "match"):
             return self.match_rest(t.line)
         if self.match("KW", "fn"):
@@ -280,6 +291,7 @@ class Parser:
         return A.If(cond, then, else_)
 
     def fn_rest(self):
+        at = self.toks[self.pos - 1].line      # the `fn` keyword
         self.expect("OP", "(")
         params = []
         while not self.check("OP", ")"):
@@ -288,8 +300,8 @@ class Parser:
                 break
         self.expect("OP", ")")
         if self.match("OP", "->"):          # short form: fn(x) -> x * 2
-            return A.FnLit(params, self.expr())
-        return A.FnLit(params, self.block())
+            return A.FnLit(params, self.expr(), line=at)
+        return A.FnLit(params, self.block(), line=at)
 
 
     # -- maps and patterns (turn 3) --------------------------------------
@@ -337,7 +349,7 @@ class Parser:
                 raise KilnSyntaxError.at(first.line, f"every alternative in a '|' pattern must bind the same names")
             guard = self.expr() if self.match("KW", "if") else None
             self.expect("OP", "->")
-            arms.append(A.MatchArm(patterns, guard, self.expr()))
+            arms.append(A.MatchArm(patterns, guard, self.expr(), first.line))
             self.match("OP", ",") or self.match("OP", ";")
         self.expect("OP", "}")
         return A.Match(subject, arms, line)

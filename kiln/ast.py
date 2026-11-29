@@ -25,7 +25,7 @@ class Call: callee: object; args: list; line: int = 0
 @dataclass
 class Index: target: object; index: object; line: int = 0
 @dataclass
-class Let: name: str; value: object
+class Let: name: str; value: object; line: int = 0
 @dataclass
 class Assign: name: str; value: object; line: int = 0
 @dataclass
@@ -37,9 +37,9 @@ class If: cond: object; then: object; else_: object = None
 @dataclass
 class While: cond: object; body: object
 @dataclass
-class FnLit: params: list; body: object; name: str = "<anon>"
+class FnLit: params: list; body: object; name: str = "<anon>"; line: int = 0
 @dataclass
-class Return: value: object
+class Return: value: object; line: int = 0
 @dataclass
 class For: var: str; iterable: object; body: object; line: int = 0
 @dataclass
@@ -70,7 +70,7 @@ class PMap: entries: list             # [(key_str, pattern)]   %{name, age: a}
 @dataclass
 class PLit: value: object             # literal pattern: 0, -1.5, "quit", true, nil
 @dataclass
-class MatchArm: patterns: list; guard: object; body: object   # p1 | p2 if guard -> body
+class MatchArm: patterns: list; guard: object; body: object; line: int = 0   # p1 | p2 if guard -> body
 @dataclass
 class Match: subject: object; arms: list; line: int = 0
 

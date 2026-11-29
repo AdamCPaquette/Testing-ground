@@ -1,0 +1,377 @@
+"""`kiln check`: a static pass over the AST that finds mistakes without running.
+
+    python -m kiln check [paths...]     (default: the current directory)
+
+Name resolution follows Kiln's runtime rules. A `let` defines a name from
+that point on in its scope, so straight-line code can only see earlier
+definitions. A function body runs *later*, so it sees every name its
+enclosing scopes ever define, which is what makes mutual recursion work:
+
+    let render = fn(e) -> atom(e)      # fine: atom exists by the time render runs
+    let atom = fn(e) -> ...
+    print(y)                           # error: y is used before it is defined
+    let y = 1
+
+Errors (the program would fail if it reached them):
+    undefined name / assignment to an undefined name (with "did you mean")
+    name used before its `let`
+    `break` / `continue` outside a loop
+    calling a known function with the wrong number of arguments
+Warnings (legal, but probably not what you meant):
+    match arm after an arm that always matches
+    the same name twice in one pattern
+    unused local variable (prefix it with `_` to silence)
+"""
+import difflib
+import inspect
+import os
+from dataclasses import dataclass, field
+from . import ast as A
+from .errors import KilnError, KilnSyntaxError, Pos
+from .parser import parse
+
+
+class Diagnostic(KilnError):
+    def __init__(self, severity, msg, pos=None):
+        super().__init__(msg, pos if isinstance(pos, int) and pos else None)
+        self.kind = self.severity = severity     # "error" | "warning"
+
+
+@dataclass(eq=False)
+class Decl:
+    name: str
+    kind: str                 # let | param | for | match | global
+    pos: object = None
+    arity: tuple = None       # (min, max) when known to be a function
+    reassigned: bool = False
+    used: bool = False
+
+
+@dataclass(eq=False)
+class Scope:
+    parent: "Scope" = None
+    is_fn: bool = False       # a function's parameter scope (a "runs later" boundary)
+    top: bool = False         # the program's top level: its names are exports, never "unused"
+    names: dict = field(default_factory=dict)     # declared so far
+    pending: dict = field(default_factory=dict)   # declared later in this block
+
+
+def _root_scope():
+    """Builtins and the prelude, taken from a real interpreter so they never drift."""
+    from .interpreter import Interpreter, Function, Builtin
+    root = Scope()
+    for name, v in Interpreter().builtins.vars.items():
+        arity = None
+        if isinstance(v, Function):
+            arity = (len(v.node.params),) * 2
+        elif isinstance(v, Builtin):
+            arity = _py_arity(v.func)
+        root.names[name] = Decl(name, "global", arity=arity, used=True)
+    return root
+
+
+def _py_arity(f):
+    try:
+        params = inspect.signature(f).parameters.values()
+    except (TypeError, ValueError):
+        return None
+    if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in params):
+        return None
+    lo = sum(1 for p in params if p.default is p.empty)
+    return (lo, len(params))
+
+
+_ROOT = None
+
+
+def _pattern_names(p, out):
+    """All names a pattern binds, in order, duplicates included."""
+    if isinstance(p, str):
+        if p != "_":
+            out.append(p)
+    elif isinstance(p, A.PList):
+        for item in p.items:
+            _pattern_names(item, out)
+        if p.rest is not None:
+            _pattern_names(p.rest, out)
+    elif isinstance(p, A.PMap):
+        for _, sub in p.entries:
+            _pattern_names(sub, out)
+    return out
+
+
+def _irrefutable(p):
+    return isinstance(p, str)            # a bare name or `_` matches anything
+
+
+class Checker:
+    def __init__(self):
+        global _ROOT
+        if _ROOT is None:
+            _ROOT = _root_scope()
+        self.diags = []
+        self.calls = []                  # (decl, argc, pos), checked once reassignments are known
+        self.locals = []                 # decls that may be reported as unused
+        self.loop_depth = 0
+
+    def report(self, severity, msg, pos):
+        self.diags.append(Diagnostic(severity, msg, pos))
+
+    # -- scopes ----------------------------------------------------------
+    def check_duplicates(self, pattern, pos):
+        names, seen = _pattern_names(pattern, []), set()
+        for n in names:
+            if n in seen:
+                self.report("warning", f"'{n}' appears twice in one pattern; the last one wins", pos)
+            seen.add(n)
+        return names
+
+    def declare(self, scope, pattern, kind, pos, value=None):
+        for n in dict.fromkeys(self.check_duplicates(pattern, pos)):
+            decl = scope.pending.pop(n, None) or Decl(n, kind)
+            decl.kind, decl.pos = kind, pos
+            if isinstance(pattern, str) and isinstance(value, A.FnLit):
+                decl.arity = (len(value.params),) * 2
+            scope.names[n] = decl
+            if not scope.top and kind != "param" and not n.startswith("_"):
+                self.locals.append(decl)
+
+    def lookup(self, scope, name, pos, verb="use"):
+        s, later, too_early = scope, False, False
+        while s is not None:
+            if name in s.names:
+                return s.names[name]
+            if name in s.pending:
+                if later:
+                    return s.pending[name]      # defined by the time this code runs
+                too_early = True
+            if s.is_fn:
+                later = True
+            s = s.parent
+        if name in _ROOT.names:
+            return _ROOT.names[name]
+        if too_early:
+            self.report("error", f"'{name}' is used before it is defined", pos)
+        elif verb == "assign":
+            self.report("error", f"cannot assign to undefined '{name}' (use let){self.suggest(scope, name)}", pos)
+        else:
+            self.report("error", f"undefined name '{name}'{self.suggest(scope, name)}", pos)
+        return None
+
+    def suggest(self, scope, name):
+        names, s = set(_ROOT.names), scope
+        while s is not None:
+            names.update(s.names)
+            names.update(s.pending)
+            s = s.parent
+        close = difflib.get_close_matches(name, sorted(names), n=1, cutoff=0.7)
+        return f" (did you mean '{close[0]}'?)" if close else ""
+
+    def prescan(self, block, scope):
+        for stmt in block.body:
+            if isinstance(stmt, A.Let):
+                for n in _pattern_names(stmt.name, []):
+                    scope.pending.setdefault(n, Decl(n, "let"))
+
+    # -- walking ---------------------------------------------------------
+    def program(self, block):
+        scope = Scope(parent=None, top=True)
+        self.prescan(block, scope)
+        for stmt in block.body:
+            self.visit(stmt, scope)
+        self.finish()
+
+    def finish(self):
+        for decl, argc, pos in self.calls:
+            if decl.reassigned or decl.arity is None:
+                continue
+            lo, hi = decl.arity
+            if not lo <= argc <= hi:
+                want = str(lo) if lo == hi else f"{lo} to {hi}"
+                s = "" if want == "1" else "s"
+                self.report("error", f"{decl.name}() takes {want} arg{s}, got {argc}", pos)
+        for decl in self.locals:
+            if not decl.used:
+                what = {"for": "loop variable", "match": "match binding"}.get(decl.kind, "variable")
+                self.report("warning", f"unused {what} '{decl.name}' (name it _{decl.name} to silence this)", decl.pos)
+        self.diags.sort(key=lambda d: (int(d.pos or 0), getattr(d.pos, "col", 0)))
+
+    def visit(self, n, scope):
+        method = getattr(self, "visit_" + type(n).__name__, None)
+        if method is None:
+            raise TypeError(f"checker: no visitor for {type(n).__name__}")
+        method(n, scope)
+
+    def visit_all(self, nodes, scope):
+        for n in nodes:
+            self.visit(n, scope)
+
+    def visit_Num(self, n, scope): pass
+    visit_Str = visit_Bool = visit_Nil = visit_Num
+
+    def visit_Var(self, n, scope):
+        decl = self.lookup(scope, n.name, n.line)
+        if decl:
+            decl.used = True
+
+    def visit_Assign(self, n, scope):
+        self.visit(n.value, scope)
+        decl = self.lookup(scope, n.name, n.line, verb="assign")
+        if decl:
+            decl.reassigned = True
+
+    def visit_Let(self, n, scope):
+        self.visit(n.value, scope)
+        self.declare(scope, n.name, "let", n.line, n.value)
+
+    def visit_Block(self, n, scope):
+        inner = Scope(parent=scope)
+        self.prescan(n, inner)
+        self.visit_all(n.body, inner)
+
+    def visit_ListLit(self, n, scope): self.visit_all(n.items, scope)
+    def visit_Spread(self, n, scope): self.visit(n.value, scope)
+    def visit_Template(self, n, scope):
+        self.visit_all([p for p in n.parts if not isinstance(p, str)], scope)
+
+    def visit_MapLit(self, n, scope):
+        for key, value in n.entries:
+            if key is not None:
+                self.visit(key, scope)
+            self.visit(value, scope)
+
+    def visit_Unary(self, n, scope): self.visit(n.operand, scope)
+    def visit_Binary(self, n, scope): self.visit_all([n.left, n.right], scope)
+    visit_Logical = visit_Binary
+    def visit_Index(self, n, scope): self.visit_all([n.target, n.index], scope)
+    def visit_IndexAssign(self, n, scope): self.visit_all([n.target, n.index, n.value], scope)
+
+    def visit_If(self, n, scope):
+        self.visit_all([n.cond, n.then], scope)
+        if n.else_ is not None:
+            self.visit(n.else_, scope)
+
+    def visit_While(self, n, scope):
+        self.visit(n.cond, scope)
+        self.loop_depth += 1
+        self.visit(n.body, scope)
+        self.loop_depth -= 1
+
+    def visit_For(self, n, scope):
+        self.visit(n.iterable, scope)
+        inner = Scope(parent=scope)          # loop var and body share one scope
+        self.declare(inner, n.var, "for", n.line)
+        self.prescan(n.body, inner)
+        self.loop_depth += 1
+        self.visit_all(n.body.body, inner)
+        self.loop_depth -= 1
+
+    def visit_Break(self, n, scope):
+        if n.value is not None:
+            self.visit(n.value, scope)
+        if self.loop_depth == 0:
+            self.report("error", "'break' outside of a loop", n.line)
+
+    def visit_Continue(self, n, scope):
+        if self.loop_depth == 0:
+            self.report("error", "'continue' outside of a loop", n.line)
+
+    def visit_Return(self, n, scope): self.visit(n.value, scope)
+
+    def visit_FnLit(self, n, scope):
+        inner = Scope(parent=scope, is_fn=True)
+        for p in n.params:
+            self.declare(inner, p, "param", n.line)
+        saved, self.loop_depth = self.loop_depth, 0     # loops don't reach into functions
+        self.visit(n.body, inner)
+        self.loop_depth = saved
+
+    def visit_Match(self, n, scope):
+        self.visit(n.subject, scope)
+        caught_all = None
+        for arm in n.arms:
+            if caught_all is not None:
+                self.report("warning", f"unreachable match arm: the arm on line {int(caught_all)} always matches", arm.line)
+            inner = Scope(parent=scope)
+            self.declare(inner, arm.patterns[0], "match", arm.line)
+            for alt in arm.patterns[1:]:      # alternatives bind the same names (parser-checked)
+                self.check_duplicates(alt, arm.line)
+            if arm.guard is not None:
+                self.visit(arm.guard, inner)
+            self.visit(arm.body, inner)
+            if caught_all is None and arm.guard is None and any(map(_irrefutable, arm.patterns)):
+                caught_all = arm.line
+
+    def visit_Call(self, n, scope):
+        self.visit(n.callee, scope)
+        self.visit_all(n.args, scope)
+        self.note_call(n.callee, len(n.args), n.line, scope)
+
+    def visit_Pipe(self, n, scope):
+        self.visit(n.value, scope)
+        if isinstance(n.target, A.Call):
+            self.visit(n.target.callee, scope)
+            self.visit_all(n.target.args, scope)
+            self.note_call(n.target.callee, len(n.target.args) + 1, n.target.line or n.line, scope)
+        else:
+            self.visit(n.target, scope)
+            self.note_call(n.target, 1, n.line, scope)
+
+    def note_call(self, callee, argc, pos, scope):
+        if isinstance(callee, A.Var):
+            decl = self._quiet_lookup(scope, callee.name)
+            if decl is not None:
+                self.calls.append((decl, argc, callee.line or pos))
+
+    def _quiet_lookup(self, scope, name):
+        s = scope
+        while s is not None:
+            if name in s.names:
+                return s.names[name]
+            if name in s.pending:
+                return s.pending[name]
+            s = s.parent
+        return _ROOT.names.get(name)
+
+
+def check(src, file="<input>"):
+    """Return a sorted list of Diagnostics for `src` (a syntax error is one diagnostic)."""
+    try:
+        tree = parse(src, file)
+    except KilnSyntaxError as e:
+        d = Diagnostic("error", e.msg, e.pos)
+        d.kind = "syntax error"
+        return [d]
+    c = Checker()
+    c.program(tree)
+    return c.diags
+
+
+def find_kiln_files(paths):
+    files = []
+    for p in paths:
+        if os.path.isfile(p):
+            files.append(p)
+        for root, dirs, names in os.walk(p):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")))
+            files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".kn")]
+    return files
+
+
+def main(paths, out=print):
+    files = find_kiln_files(paths or ["."])
+    if not files:
+        out("no .kn files found")
+        return 1
+    errors = warnings = 0
+    for path in files:
+        with open(path) as f:
+            diags = check(f.read(), path)
+        for d in diags:
+            out(d.render())
+            out("")
+        errors += sum(d.severity == "error" for d in diags)
+        warnings += sum(d.severity == "warning" for d in diags)
+    out(f"checked {len(files)} file{'s' * (len(files) != 1)}: "
+        f"{errors} error{'s' * (errors != 1)}, {warnings} warning{'s' * (warnings != 1)}")
+    return 1 if errors else 0
