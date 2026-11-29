@@ -13,7 +13,7 @@
 #   %{title, intro, start,
 #     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs, refuse}}, items: [id]}},
 #     items: %{id: %{name, words: [..], desc, fixed?, presence?, on_examine?: fn(g)}},
-#     state?: fn() -> map, tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
+#     flags?: %{name: true}, state?: fn() -> map, tick?: fn(g) -> text | nil, marks?: fn(g) -> [[room, char]]}
 #     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}]}
 # A `desc` may be a string or fn(g) -> string. A rule fires when the verb is
 # one of its verbs, every object you name is one of its objects, and all its
@@ -35,7 +35,7 @@ let new_game = fn(world) -> %{
   inventory: [],
   # Each room's items are copied, so a game never edits the world it came from.
   items: from_entries(entries(world.rooms) |> map(fn([id, r]) -> [id, [...(r.items or [])]])),
-  flags: %{},
+  flags: %{...(world.flags or %{})},     # a world may start with flags set
   # World-owned data (an NPC's room, a random generator...): the engine never
   # looks inside, but saves and restores it. `world.state` makes a fresh one.
   state: if world.state == nil { %{} } else { world.state() },
@@ -294,6 +294,8 @@ let draw_map = fn(g, known) {
   let s = _draw.sheet(cols, rows)
   let locks = []    # drawn after every line, so a two-way exit can't hide one
   let stubs = []    # [x, y, arms] where an exit meets a box edge
+  let routes = []   # exits between rooms that aren't in line: drawn as L-shapes
+  let paired = %{}  # a two-way exit between such rooms is routed once
   for id in known {
     for [dir, exit] in entries(world.rooms[id].exits) {
       let to = _target(exit)
@@ -315,6 +317,12 @@ let draw_map = fn(g, known) {
         if locked { push(locks, [x, top + bh + gy // 2]) }
         push(stubs, [x, top + bh - 1, [0, 0, 1, 0]])
         push(stubs, [x, bottom, [1, 0, 0, 0]])
+      } else if ax != bx and ay != by {
+        let pair = join(sort([id, to]), "|")
+        if not has(paired, pair) {
+          paired[pair] = true
+          push(routes, [dir, [ax, ay], [bx, by], locked])
+        }
       }
     }
   }
@@ -330,6 +338,20 @@ let draw_map = fn(g, known) {
   # line character to join, so its edge is left as it is.
   for [x, y, a] in stubs {
     if _draw.arms(_draw.get(s, x, y)) != nil { _draw.join_at(s, x, y, a) }
+  }
+  # Rooms out of line (a secret passage, a room the layout had to slide) get an
+  # L-shaped route that leaves by the exit's side and arrives from the side.
+  for [dir, [ax, ay], [bx, by], locked] in routes {
+    let across = dir == "east" or dir == "west"
+    let [start, end, first] = if across {
+      [[if bx > ax { ax + bw - 1 } else { ax }, ay + 1],
+       [bx + bw // 2, if by > ay { by } else { by + bh - 1 }], "h"]
+    } else {
+      [[ax + bw // 2, if by > ay { ay + bh - 1 } else { ay }],
+       [if bx > ax { bx } else { bx + bw - 1 }, by + 1], "v"]
+    }
+    let [cx, cy] = _draw.route(s, start[0], start[1], end[0], end[1], "light", first)
+    if locked { _draw.put(s, (start[0] + cx) // 2, (start[1] + cy) // 2, "×") }
   }
   # A world can mark rooms (where an NPC is, say): `marks(g)` gives
   # [room, character] pairs, drawn on the box's top edge, near its corner.

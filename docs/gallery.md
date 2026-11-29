@@ -308,6 +308,48 @@ print(draw.show(s))
                         ┗━━━━━━━━━━━━━━┛
 ```
 
+## A second map
+
+*The Keeper's Light*, the engine's second game, is a ring of rooms round a
+cove with a tower going up. Its sea cave has a passage that comes out in
+the boathouse, which isn't in line with it, so the map draws that exit as
+an L-shaped `draw.route` with a tee at each end.
+
+```kiln
+let lighthouse = import "../examples/adventure/lighthouse"
+print(engine.world_map(lighthouse.world))
+```
+
+```text
+┌────────────────┐
+│ The Lamp Room  │
+└────────┬───────┘
+         ╎
+         ╎
+         ╎
+┌────────┴───────┐
+│ The Lighthouse │
+└────────┬───────┘
+         │
+         │
+         │
+┌────────┴───────┐     ┌────────────────┐
+│ The Cliff Path ├─────┤  The Cottage   │
+└────────┬───────┘     └────────┬───────┘
+         │                      │
+         │                      │
+         │                      │
+╔════════╧═══════╗     ┌────────┴───────┐     ┌────────────────┐
+║   The Beach    ╟─────┤   The Jetty    ├──×──┤ The Boathouse  │
+╚════════╤═══════╝     └────────────────┘     └────────┬───────┘
+         ╎                                             │
+         ╎                                             │
+         ╎                                             │
+┌────────┴───────┐                                     │
+│  The Sea Cave  ├─────────────────────────────────────┘
+└────────────────┘
+```
+
 ## A random walk
 
 A thousand steps with a seeded generator, as a sparkline of every 20th

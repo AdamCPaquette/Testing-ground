@@ -1,0 +1,84 @@
+# The Keeper's Light (turn 28): a second game on the same engine.
+let engine = import "../../examples/adventure/engine"
+let %{world} = import "../../examples/adventure/lighthouse"
+
+let script = fn(commands) {
+  let g = engine.new_game(world)
+  let replies = commands |> map(fn(c) -> engine.step(g, c))
+  [g, replies]
+}
+
+let WIN = ["n", "e", "take tinderbox", "s", "w", "d", "e", "take oil",
+           "unbar door", "w", "w", "n", "n", "u", "fill lamp with oil", "light lamp"]
+
+test("the walkthrough saves the ship", fn() {
+  let [g, replies] = script(WIN)
+  assert(g.over)
+  assert(contains_text(replies[-1], "the ship is safe; 16 moves"), replies[-1])
+})
+
+test("the boathouse is barred until you come in the back way", fn() {
+  let [g, replies] = script(["e", "e"])
+  assert(contains_text(replies[1], "barred from the inside"))
+  assert_eq(g.room, "dock")
+  let [h, r2] = script(["d", "e", "w", "lift the bar", "w"])
+  assert(contains_text(r2[2], "bar is on this side"))
+  assert(contains_text(r2[3], "swing the door open"))
+  assert_eq(h.room, "dock")
+})
+
+test("the lamp needs oil, then a spark", fn() {
+  let g = engine.new_game(world)
+  for c in slice(WIN, 0, 14) { engine.step(g, c) }
+  assert_eq(g.room, "lamp_room")
+  assert(contains_text(engine.step(g, "light lamp"), "needs oil"))
+  assert(contains_text(engine.step(g, "use oil on lamp"), "glugs"))
+  assert(contains_text(engine.step(g, "pour oil into lamp"), "don't see"))   # the can is used up
+  assert(contains_text(engine.step(g, "strike tinderbox"), "great beam"))
+})
+
+test("the tide closes the cave passage, and flushes you out", fn() {
+  let g = engine.new_game(world)
+  assert(engine.flag(g, "tide_out"))              # worlds can start with flags
+  engine.step(g, "d")
+  for _i in range(23) { engine.step(g, "wait") }
+  assert_eq(g.room, "cave")
+  let r = engine.step(g, "wait")                  # move 25
+  assert(contains_text(r, "scramble up onto the beach"), r)
+  assert_eq(g.room, "beach")
+  assert(not engine.flag(g, "tide_out"))
+  engine.step(g, "d")
+  assert_eq(engine.step(g, "e"), "The passage is under water now.")
+})
+
+test("a new game starts with the tide out again", fn() {
+  let [g, _r] = script(range(25) |> map(fn(_i) -> "z"))
+  assert(not engine.flag(g, "tide_out"))
+  assert(engine.flag(engine.new_game(world), "tide_out"))
+  assert_eq(world.flags, %{tide_out: true})       # the world itself is untouched
+})
+
+test("too slow and the ship is lost", fn() {
+  let [g, replies] = script(range(40) |> map(fn(_i) -> "wait"))
+  assert(g.over)
+  assert(contains_text(replies[-1], "too late; 40 moves"))
+  assert(contains_text(replies[14], "closer now"))
+})
+
+test("the map routes the cave passage round to the boathouse", fn() {
+  let m = lines(engine.world_map(world))
+  let cave = find(m, fn(l) -> contains_text(l, "The Sea Cave"))
+  assert(ends_with(cave, "├─────────────────────────────────────┘"), cave)
+  assert(contains_text(engine.world_map(world), "└────────┬───────┘"))   # the route leaves the boathouse's bottom
+  assert_eq(count(chars(join(m, "")), fn(c) -> c == "×"), 1)         # the barred jetty door
+})
+
+test("the second game saves and undoes like the first", fn() {
+  let [g, _r] = script(["d", "e", "take oil"])
+  let h = engine.restore(world, engine.snapshot(g))
+  assert_eq([h.room, h.inventory, h.flags.tide_out], ["boathouse", ["oil"], true])
+  engine.step(g, "undo")
+  assert_eq(g.inventory, [])
+  let other = import "../../examples/adventure/game"
+  assert(contains_text(try(engine.restore, other.world, engine.snapshot(g)).err, "not \"THE LAST FIRING\""))
+})

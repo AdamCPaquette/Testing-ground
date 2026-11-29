@@ -126,6 +126,14 @@ label(24, 4, 16, "kiln check")
 draw.link(s, 31, 2, 31, 4, "heavy")
 print(draw.show(s))
 
+# %% A second map
+# *The Keeper's Light*, the engine's second game, is a ring of rooms round a
+# cove with a tower going up. Its sea cave has a passage that comes out in
+# the boathouse, which isn't in line with it, so the map draws that exit as
+# an L-shaped `draw.route` with a tee at each end.
+let lighthouse = import "../examples/adventure/lighthouse"
+print(engine.world_map(lighthouse.world))
+
 # %% A random walk
 # A thousand steps with a seeded generator, as a sparkline of every 20th
 # position and as a scatter plot of the whole path.

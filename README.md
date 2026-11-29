@@ -131,7 +131,8 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
 ## A text adventure, written in Kiln
 
 ```
-python -m kiln examples/adventure/main.kn
+python -m kiln examples/adventure/main.kn               # The Last Firing
+python -m kiln examples/adventure/main.kn lighthouse    # The Keeper's Light
 ```
 
 *The Last Firing*: you're a potter's apprentice with one night to fire a pot
@@ -198,6 +199,19 @@ let tick = fn(g) -> match g.moves {
   clock and the cat. Every counted move records a snapshot, up to
   `UNDO_DEPTH` (50). Undo works after the game has ended too, and `play()`
   offers it at the end.
+
+**A second game.** *The Keeper's Light* (`examples/adventure/lighthouse.kn`)
+runs on the same engine, with no changes to the engine except one feature:
+- The storm has blown the lighthouse lamp out, and a ship is heading for
+  the rocks. You need oil from a boathouse that is barred from the inside.
+  The way in is through a sea cave, before the tide comes in.
+- Its shape is different from *The Last Firing*'s: a ring of rooms round a
+  cove, and a tower going up.
+- The cave's passage comes out in a room that isn't in line with it, so the
+  map draws that exit with `draw.route`.
+- The new engine feature is a world's **`flags`**, which a new game starts
+  with. The tide is a flag that starts set, and the clock clears it at move
+  25, closing the passage for good.
 
 ## A Lisp, written in Kiln
 
@@ -404,6 +418,8 @@ Standard modules (written in Kiln):
     whatever it crosses or ends on, making tees and corners in any drawing
     order. `table(rows, %{header, style})` builds boxed tables from links.
     Adventure maps use the same merging, so exits join their rooms with tees.
+    `route(s, x0, y0, x1, y1, weight, first)` is an L-shaped link: across
+    first (`"h"`) or up or down first (`"v"`). It returns the corner.
 
 ```kiln
 let draw = import "draw"

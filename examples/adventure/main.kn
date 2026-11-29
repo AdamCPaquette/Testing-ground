@@ -1,9 +1,20 @@
-# Play The Last Firing:  python -m kiln examples/adventure/main.kn [save-file]
+# Play a text adventure:  python -m kiln examples/adventure/main.kn [game] [save-file]
+#   game: firing (The Last Firing, the default) or lighthouse (The Keeper's Light)
 # (or pipe in commands:  printf 'look\ni\n' | python -m kiln examples/adventure/main.kn)
-# `save` and `load` use the save file (default: last-firing.save).
+# `save` and `load` use the save file (default: last-firing.save or lighthouse.save).
 let engine = import "engine"
-let %{world} = import "game"
-let SAVE = match args() { [path, ..._rest] -> path, [] -> "last-firing.save" }
+let GAMES = %{
+  firing: [fn() -> (import "game").world, "last-firing.save"],
+  lighthouse: [fn() -> (import "lighthouse").world, "lighthouse.save"],
+}
+# The first argument picks a game if it names one; otherwise it's the save file.
+let [name, rest] = match args() {
+  [first, ...more] if has(GAMES, first) -> [first, more]
+  all -> ["firing", all]
+}
+let [load_world, default_save] = GAMES[name]
+let world = load_world()
+let SAVE = match rest { [path, ..._more] -> path, [] -> default_save }
 engine.play(world, %{
   read: read_line,
   say: print,

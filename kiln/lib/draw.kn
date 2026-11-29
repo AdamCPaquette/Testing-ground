@@ -375,6 +375,27 @@ let link = fn(s, x0, y0, x1, y1, style) {
   s
 }
 
+# An L-shaped link from (x0, y0) to (x1, y1) (turn 28). `first` is "h" to go
+# across first, then up or down; "v" goes up or down first. The two legs meet
+# in a corner, and the ends merge into whatever they land on (so a route from
+# one box edge to another makes a tee at each end). Points in line make a
+# straight link. Returns the corner, [x, y].
+let route = fn(s, x0, y0, x1, y1, style, first) {
+  let corner = match first {
+    "h" -> [x1, y0]
+    "v" -> [x0, y1]
+    other -> error("draw.route: `first` must be \"h\" or \"v\", got {repr(other)}")
+  }
+  if x0 == x1 or y0 == y1 {
+    link(s, x0, y0, x1, y1, style)
+  } else {
+    let [cx, cy] = corner
+    link(s, x0, y0, cx, cy, style)
+    link(s, cx, cy, x1, y1, style)
+  }
+  corner
+}
+
 let _cell = fn(v) -> if type(v) == "string" { v } else { _num(v) }
 
 # Rows of values as a boxed table. Numbers are right-aligned. Options:

@@ -83,5 +83,14 @@ class TestAdventure(unittest.TestCase):
         self.assertIn("Undone: quit", out)
         self.assertEqual(out.count("go home"), 2)
 
+    def test_main_picks_the_second_game(self):
+        # Turn 28: `main.kn lighthouse` plays The Keeper's Light.
+        moves = ["n", "e", "take tinderbox", "w", "s", "d", "e", "take oil", "unbar door",
+                 "w", "w", "n", "n", "u", "fill lamp", "light lamp"]
+        status, out, err = play("\n".join(moves) + "\n", "lighthouse")
+        self.assertEqual((status, err), (0, ""))
+        self.assertTrue(out.startswith("THE KEEPER'S LIGHT"))
+        self.assertIn("the ship is safe; 16 moves", " ".join(out.split()))
+
 if __name__ == "__main__":
     unittest.main()

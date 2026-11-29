@@ -1,0 +1,132 @@
+# The Keeper's Light: a second game for engine.kn (turn 28).
+# Play it:  python -m kiln examples/adventure/main.kn lighthouse
+#
+# A different shape from The Last Firing: a ring of rooms round a cove, a
+# tower going up, and a sea cave whose passage comes out in the boathouse,
+# which is not in line with it. The map draws that passage as an L-shaped
+# route. The tide is a flag the clock clears, so one exit closes for good.
+
+let %{flag, set_flag, take_away, finish} = import "engine"
+
+let title = "THE KEEPER'S LIGHT"
+
+let intro = "The storm blew the great lamp out an hour ago, and your father is away on the mainland. Through the rain you can see a ship's lights, far out and heading for the rocks. Someone has to light the lamp again."
+
+let rooms = %{
+  beach: %{
+    name: "The Beach",
+    desc: "Shingle and wrack, hissing under the rain. A path climbs north towards the lighthouse, the jetty runs east, and between two rocks a gap leads down into a sea cave.",
+    exits: %{north: "path", east: "dock", down: "cave"},
+  },
+  path: %{
+    name: "The Cliff Path",
+    desc: "A muddy path along the cliff. The lighthouse stands to the north, the keeper's cottage to the east. The beach is below to the south.",
+    exits: %{south: "beach", north: "base", east: "cottage"},
+  },
+  base: %{
+    name: "The Lighthouse",
+    desc: "The bottom of the tower. An iron staircase spirals up into the dark. The door out is to the south.",
+    exits: %{south: "path", up: "lamp_room"},
+  },
+  lamp_room: %{
+    name: "The Lamp Room",
+    desc: fn(g) -> if flag(g, "lamp_filled") {
+      "The great lamp sits in its ring of glass prisms, its reservoir full and its wick ready. Rain streams down the windows. The stairs lead down."
+    } else {
+      "The great lamp sits in its ring of glass prisms, cold. Its reservoir is dry: the storm shook the oil out. Rain streams down the windows. The stairs lead down."
+    },
+    exits: %{down: "base"},
+    items: ["lamp"],
+  },
+  cottage: %{
+    name: "The Cottage",
+    desc: "Your kitchen, with the fire banked low. The cliff path is west, and the back steps go south down to the jetty.",
+    exits: %{west: "path", south: "dock"},
+    items: ["tinderbox"],
+  },
+  dock: %{
+    name: "The Jetty",
+    desc: "Wet planks over black water. The boathouse is east. The beach is west, and steps climb north to the cottage.",
+    exits: %{
+      west: "beach",
+      north: "cottage",
+      east: %{to: "boathouse", needs: "boathouse_open",
+              refuse: "The boathouse door won't budge. It's barred from the inside, the way your father leaves it."},
+    },
+  },
+  cave: %{
+    name: "The Sea Cave",
+    desc: fn(g) -> if flag(g, "tide_out") {
+      "A dripping cave that smells of salt. The tide is out, for now, and a low passage leads east under the rocks. Daylight, such as it is, shows up the way you came."
+    } else {
+      "A dripping cave that smells of salt. Sea water fills the passage to the east. Up is the way you came."
+    },
+    exits: %{
+      up: "beach",
+      east: %{to: "boathouse", needs: "tide_out", refuse: "The passage is under water now."},
+    },
+  },
+  boathouse: %{
+    name: "The Boathouse",
+    desc: "Nets, oars and a dinghy on trestles. The passage from the cave comes up through a hatch in the floor. The big door to the jetty is west.",
+    exits: %{
+      west: %{to: "dock", needs: "boathouse_open", refuse: "The door is barred. At least the bar is on this side."},
+      down: %{to: "cave", needs: "tide_out", refuse: "Sea water slops in the hatch. That way is closed now."},
+    },
+    items: ["oil", "bar"],
+  },
+}
+
+let items = %{
+  lamp: %{name: "the great lamp", words: ["great", "lamp", "light", "wick", "reservoir"], fixed: true,
+          desc: fn(g) -> if flag(g, "lamp_filled") { "Full of oil, the wick trimmed." } else { "Dry. It needs oil before it will burn." }},
+  tinderbox: %{name: "a tinderbox", words: ["tinderbox", "tinder", "box", "flint"],
+               desc: "Flint, steel and dry tinder, kept by the fire."},
+  oil: %{name: "a can of lamp oil", words: ["can", "oil"],
+         desc: "A heavy can, nearly full."},
+  bar: %{name: "the door bar", words: ["bar", "door", "beam"], fixed: true,
+         desc: fn(g) -> if flag(g, "boathouse_open") { "The bar leans against the wall." } else { "A beam of oak, dropped into iron brackets across the door." }},
+}
+
+let rules = [
+  %{verbs: ["unbar", "lift", "open", "remove", "raise"], objects: ["bar"],
+    check: fn(g) -> if flag(g, "boathouse_open") { "The door is already open." } else { nil },
+    run: fn(g) {
+      set_flag(g, "boathouse_open")
+      "You heave the bar out of its brackets and swing the door open onto the jetty."
+    }},
+  %{verbs: ["fill", "pour", "use", "put"], objects: ["oil", "lamp"],
+    check: fn(g) -> if flag(g, "lamp_filled") { "The reservoir is already full." } else { nil },
+    run: fn(g) {
+      set_flag(g, "lamp_filled")
+      take_away(g, "oil")
+      "You tip the can and the oil glugs into the reservoir until it's full. You set the empty can aside."
+    }},
+  %{verbs: ["light", "use", "strike", "kindle"], objects: ["lamp", "tinderbox"],
+    check: fn(g) -> if flag(g, "lamp_filled") { nil } else { "You strike a spark, but the wick is dry as bone. The lamp needs oil." },
+    run: fn(g) -> finish(g, "The wick catches, and the prisms throw a great beam out into the rain. Far out, the ship's lights swing slowly away from the rocks. THE END (the ship is safe; {g.moves} moves)")},
+]
+
+# -- the tide and the ship ---------------------------------------------------------
+
+let TIDE_TURNS = 25
+let WRECK = 40
+
+let tick = fn(g) -> match g.moves {
+  15 -> "Out at sea, the ship's lights are closer now."
+  20 -> "Water is creeping up the shingle. The tide has turned."
+  n if n == TIDE_TURNS -> {
+    g.flags.tide_out = false
+    if g.room == "cave" {
+      g.room = "beach"
+      "The sea pours into the cave! You scramble up onto the beach, soaked."
+    } else {
+      "The tide is in. Somewhere below, the sea cave fills with water."
+    }
+  }
+  30 -> "You can hear the ship's bell over the wind."
+  n if n >= WRECK -> finish(g, "A long grinding crash comes over the water, and the ship's lights tilt and go out. By morning the crew have reached the shore in their boats, but the ship is lost. THE END (too late; {g.moves} moves)")
+  _ -> nil
+}
+
+let world = %{title, intro, start: "beach", rooms, items, rules, tick, flags: %{tide_out: true}}

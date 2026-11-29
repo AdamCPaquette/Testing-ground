@@ -71,3 +71,37 @@ test("junctions don't depend on drawing order", fn() {
   assert_eq(draw_frame(true), "╔═╦═╗\n║ ║ ║\n╚═╩═╝")
   assert_eq(draw_frame(false), draw_frame(true))
 })
+
+# -- turn 28: routes ----------------------------------------------------------
+
+test("route bends once, and tees into boxes at both ends", fn() {
+  let s = draw.sheet(12, 6)
+  draw.box(s, 0, 0, 4, 3, "light")
+  draw.box(s, 7, 3, 4, 3, "light")
+  assert_eq(draw.route(s, 3, 1, 8, 3, "light", "h"), [8, 1])
+  assert_eq(lines(draw.show(s)), [
+    "┌──┐",
+    "│  ├────┐",
+    "└──┘    │",
+    "       ┌┴─┐",
+    "       │  │",
+    "       └──┘",
+  ])
+})
+
+test("route can go up or down first, and straight when in line", fn() {
+  let s = draw.sheet(5, 5)
+  assert_eq(draw.route(s, 0, 0, 4, 4, "heavy", "v"), [0, 4])
+  assert_eq(draw.show(s), "╻\n┃\n┃\n┃\n┗━━━╸")
+  let t = draw.sheet(5, 1)
+  draw.route(t, 0, 0, 4, 0, "light", "v")
+  assert_eq(draw.show(t), "╶───╴")
+  assert(contains_text(try(draw.route, t, 0, 0, 1, 1, "light", "x").err, "must be \"h\" or \"v\""))
+})
+
+test("two routes that cross make a cross", fn() {
+  let s = draw.sheet(5, 5)
+  draw.route(s, 0, 2, 4, 2, "light", "h")
+  draw.route(s, 2, 0, 2, 4, "light", "v")
+  assert_eq(lines(draw.show(s))[2], "╶─┼─╴")
+})
