@@ -1,0 +1,106 @@
+# The text-adventure engine and The Last Firing, tested by scripted play.
+let engine = import "../../examples/adventure/engine"
+let %{world} = import "../../examples/adventure/game"
+
+# Run commands in a fresh game; return [game, replies].
+let script = fn(commands) {
+  let g = engine.new_game(world)
+  let replies = commands |> map(fn(c) -> engine.step(g, c))
+  [g, replies]
+}
+let last = fn(commands) -> script(commands)[1][-1]
+
+let TO_POT = ["take lamp", "e", "take matches", "light lamp", "w", "d", "take clay", "u",
+              "use clay on wheel", "x wheel", "take key", "n", "unlock shed"]
+
+test("the best ending: glaze the pot first", fn() {
+  let [g, replies] = script([...slice(TO_POT, 0, 9), "e", "dip pot in glaze", "w",
+                             "examine wheel", "take key", "n", "open shed", "n",
+                             "put pot in kiln", "light kiln"])
+  assert(g.over)
+  assert(contains_text(replies[-1], "deep, shining blue"), replies[-1])
+  assert(contains_text(replies[-1], "best ending, 19 moves"), replies[-1])
+})
+
+test("the plain ending: fire it unglazed", fn() {
+  let [g, replies] = script([...TO_POT, "n", "load pot into kiln", "fire kiln"])
+  assert(g.over)
+  assert(contains_text(replies[-1], "fired, but bare"))
+  assert_eq(engine.step(g, "look"), "The game is over.")
+})
+
+test("locked exits explain themselves", fn() {
+  assert(contains_text(last(["down"]), "Not without a light"))
+  assert_eq(last(["n", "n"]), "The shed door is padlocked.")
+  assert_eq(last(["w"]), "You can't go west from here.")
+})
+
+test("rules check their preconditions", fn() {
+  let to_shed = [...TO_POT, "n"]
+  assert(contains_text(last([...to_shed, "light kiln"]), "empty kiln"))
+  assert_eq(last(["take lamp", "e", "take matches", "light lamp", "light lamp"]), "The lamp is already lit.")
+  assert_eq(last([...TO_POT, "unlock shed"]), "It's already open.")
+})
+
+test("one rule, many phrasings", fn() {
+  let setup = slice(TO_POT, 0, 12)          # carrying the key, standing in the yard
+  for phrasing in ["unlock shed", "use key on shed", "unlock the door with the iron key", "open padlock"] {
+    assert(contains_text(last([...setup, phrasing]), "padlock falls open"), phrasing)
+  }
+})
+
+test("taking, dropping, inventory", fn() {
+  assert_eq(last(["i"]), "You are empty-handed.")
+  assert_eq(last(["take lamp"]), "Taken: an oil lamp.")
+  assert_eq(last(["take lamp", "take lamp"]), "You already have that.")
+  assert_eq(last(["take wheel"]), "You can't carry the potter's wheel.")
+  assert_eq(last(["take lamp", "e", "take box of matches", "inventory"]),
+            "You are carrying an oil lamp and a box of matches.")
+  let [g, _] = script(["take lamp", "e", "drop lamp"])
+  assert(contains(g.items.glaze_room, "lamp"))
+  assert(contains_text(engine.step(g, "look"), "You can see a box of matches and an oil lamp here."))
+})
+
+test("the hidden key appears only once", fn() {
+  let [g, replies] = script(["examine wheel", "x wheel"])
+  assert(contains_text(replies[0], "small iron key"))
+  assert(not contains_text(replies[1], "key"))
+  assert_eq(g.items.studio |> filter(fn(id) -> id == "key") |> len, 1)
+})
+
+test("parser: filler words, unknown nouns, unknown verbs", fn() {
+  assert_eq(last(["take the oil lamp"]), "Taken: an oil lamp.")
+  assert_eq(last(["take unicorn"]), "You don't see any unicorn here.")
+  assert_eq(last(["use lamp on dragon"]), "You don't see any dragon here.")
+  assert_eq(last(["dance with lamp"]), "Nothing happens.")
+  assert_eq(last(["take"]), "Take what?")
+  assert_eq(last([""]), "Say something.")
+  assert_eq(last(["go"]), "Go where?")
+  assert(contains_text(last(["help"]), "use <thing> on <thing>"))
+})
+
+test("a new game never sees an old game's changes", fn() {
+  script(["take lamp", "e", "take matches"])
+  let fresh = engine.new_game(world)
+  assert_eq(fresh.items.studio, ["wheel", "lamp"])
+  assert_eq(world.rooms.studio.items, ["wheel", "lamp"])
+})
+
+test("play() runs over injected input and output", fn() {
+  let input = ["take lamp", "quit"]
+  let said = []
+  let g = engine.play(world, %{
+    read: fn(_prompt) -> if len(input) == 0 { nil } else { let c = input[0]; input = slice(input, 1); c },
+    say: fn(text) -> push(said, text),
+  })
+  assert(g.over)
+  assert(starts_with(said[0], "THE LAST FIRING"))
+  assert_eq(said[1], "Taken: an oil lamp.")
+  assert_eq(said[2], "You put down your tools and go home.")
+})
+
+test("wrap keeps paragraphs and fits the width", fn() {
+  let text = engine.wrap("one two three four five six\nseven", 10)
+  assert_eq(text, "one two\nthree four\nfive six\nseven")
+  assert(all(lines(engine.wrap(world.intro, 30)), fn(l) -> len(l) <= 30))
+})

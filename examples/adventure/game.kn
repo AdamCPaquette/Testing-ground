@@ -1,0 +1,126 @@
+# The Last Firing: a short text adventure, built on engine.kn.
+# Play it:  python -m kiln examples/adventure/main.kn
+
+let %{flag, set_flag, carrying, give, take_away, place, finish} = import "engine"
+
+let title = "THE LAST FIRING"
+
+let intro = "Your teacher left you one job before she went away for the winter: fire one pot in the old wood kiln before the clay freezes. It is the last night it will be warm enough. Dawn is a few hours off."
+
+let rooms = %{
+  studio: %{
+    name: "The Studio",
+    desc: "A low room that smells of wet clay. A potter's wheel squats in the middle under a dusty lamp hook. A doorway leads east to the glaze room, a back door opens north onto the yard, and a trapdoor in the floor leads down.",
+    exits: %{
+      north: "yard",
+      east: "glaze_room",
+      down: %{to: "cellar", needs: "lamp_lit",
+              refuse: "You lift the trapdoor. Below is pitch black, and the steps are steep. Not without a light."},
+    },
+    items: ["wheel", "lamp"],
+  },
+  glaze_room: %{
+    name: "The Glaze Room",
+    desc: "Shelves of jars line the walls, each labelled in your teacher's tiny handwriting. A bucket of blue glaze sits on the floor. The studio is back to the west.",
+    exits: %{west: "studio"},
+    items: ["glaze", "matches"],
+  },
+  cellar: %{
+    name: "The Cellar",
+    desc: "Your lamp throws long shadows over sacks and crates. The air is cold and damp, good for keeping clay. Steps lead back up.",
+    exits: %{up: "studio"},
+    items: ["clay"],
+  },
+  yard: %{
+    name: "The Yard",
+    desc: fn(g) -> if flag(g, "shed_open") {
+      "Frost glitters on the cobbles. The kiln shed's door stands open to the north. The studio is back to the south."
+    } else {
+      "Frost glitters on the cobbles. To the north is the kiln shed, its door shut with a heavy padlock. The studio is back to the south."
+    },
+    exits: %{
+      south: "studio",
+      north: %{to: "shed", needs: "shed_open", refuse: "The shed door is padlocked."},
+    },
+    items: ["shed"],
+  },
+  shed: %{
+    name: "The Kiln Shed",
+    desc: fn(g) -> if flag(g, "kiln_loaded") {
+      "The brick kiln fills most of the shed. Your pot sits inside on the shelf, waiting. Split wood is stacked by the firebox."
+    } else {
+      "The brick kiln fills most of the shed, its door open and its shelf empty. Split wood is stacked by the firebox. The yard is to the south."
+    },
+    exits: %{south: "yard"},
+    items: ["kiln"],
+  },
+}
+
+let items = %{
+  wheel: %{name: "the potter's wheel", words: ["potter's", "potters", "wheel"], fixed: true,
+           desc: "A kick wheel, its wooden tray crusted with old slip.",
+           on_examine: fn(g) -> if flag(g, "key_found") { nil } else {
+             set_flag(g, "key_found")
+             place(g, "studio", "key")
+             "Taped under the tray you find a small iron key!"
+           }},
+  lamp: %{name: "an oil lamp", words: ["oil", "lamp", "light"],
+          desc: fn(g) -> if flag(g, "lamp_lit") { "The lamp burns with a steady yellow flame." } else { "An oil lamp, full but unlit." }},
+  glaze: %{name: "a bucket of glaze", words: ["bucket", "blue", "glaze"], fixed: true,
+           desc: "Thick blue glaze. Your teacher's favourite."},
+  matches: %{name: "a box of matches", words: ["box", "matches", "match"],
+             desc: "A damp-looking box. A few matches left."},
+  clay: %{name: "a lump of clay", words: ["lump", "clay"],
+          desc: "Cold, smooth, and just right for throwing."},
+  key: %{name: "an iron key", words: ["small", "iron", "key"], desc: "Small, iron, a little rusty."},
+  pot: %{name: "a pot", words: ["pot", "bowl"],
+         desc: fn(g) -> if flag(g, "glazed") { "Your pot, dipped in blue glaze. It looks like the sky before snow." } else { "Your pot, still grey and raw. It's a little lopsided. You like it anyway." }},
+  shed: %{name: "the shed door", words: ["shed", "door", "padlock", "lock"], fixed: true,
+          desc: fn(g) -> if flag(g, "shed_open") { "The door stands open." } else { "A heavy padlock holds it shut." }},
+  kiln: %{name: "the kiln", words: ["kiln", "brick", "firebox", "wood"], fixed: true,
+          desc: "Old brick, black with soot. It holds one shelf."},
+}
+
+let rules = [
+  %{verbs: ["light", "use", "strike"], objects: ["lamp", "matches"],
+    check: fn(g) -> if flag(g, "lamp_lit") { "The lamp is already lit." } else { nil },
+    run: fn(g) {
+      set_flag(g, "lamp_lit")
+      "You strike a match and the lamp catches. Warm light fills the room."
+    }},
+  %{verbs: ["unlock", "open", "use"], objects: ["shed", "key"],
+    check: fn(g) -> if flag(g, "shed_open") { "It's already open." } else { nil },
+    run: fn(g) {
+      set_flag(g, "shed_open")
+      "The key turns with a grinding click, and the padlock falls open."
+    }},
+  %{verbs: ["throw", "shape", "use", "put"], objects: ["clay", "wheel"],
+    run: fn(g) {
+      take_away(g, "clay")
+      give(g, "pot")
+      "You slap the clay onto the wheel and kick it into motion. Slowly, a pot rises between your hands. You cut it free and hold it up."
+    }},
+  %{verbs: ["dip", "glaze", "use", "put"], objects: ["pot", "glaze"],
+    check: fn(g) -> if flag(g, "glazed") { "It's already glazed." } else { nil },
+    run: fn(g) {
+      set_flag(g, "glazed")
+      "You dip the pot into the bucket and lift it out, dripping blue."
+    }},
+  %{verbs: ["put", "load", "place", "use"], objects: ["pot", "kiln"],
+    run: fn(g) {
+      take_away(g, "pot")
+      set_flag(g, "kiln_loaded")
+      "You set the pot carefully on the kiln shelf and close the door."
+    }},
+  %{verbs: ["light", "fire", "use", "start"], objects: ["kiln", "matches"],
+    check: fn(g) -> if flag(g, "kiln_loaded") { nil } else {
+      "Firing an empty kiln would burn the last of the wood for nothing."
+    },
+    run: fn(g) -> finish(g, if flag(g, "glazed") {
+      "The kindling catches, then the split wood. You feed the fire all night. When the kiln has cooled at dawn, you open it: the pot has come out a deep, shining blue. Your teacher will love it. THE END (best ending, {g.moves} moves)"
+    } else {
+      "The kindling catches, then the split wood. You feed the fire all night. At dawn the pot comes out hard and pale: fired, but bare. Not bad for a first try. THE END (glaze it next time for the best ending; {g.moves} moves)"
+    })},
+]
+
+let world = %{title, intro, start: "studio", rooms, items, rules}

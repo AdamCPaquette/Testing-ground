@@ -128,6 +128,30 @@ print("hello {who}, {len(who)} letters, sorted: {sort(chars(who)) |> join("")}")
   Plain assignment to one (`map = 1`) is an error, at run time and in `kiln check`,
   because every scope and context shares them.
 
+## A text adventure, written in Kiln
+
+```
+python -m kiln examples/adventure/main.kn
+```
+
+*The Last Firing*: you're a potter's apprentice with one night to fire a pot
+before the clay freezes. Seven rooms and items, two endings, and about twenty
+moves. `examples/adventure/engine.kn` is a general engine where **a game is
+data**: rooms with exits (which can be locked behind a flag), items with
+words, descriptions (string or `fn(g)`) and hooks, and **rules** like
+
+```kiln
+let rule = %{verbs: ["unlock", "open", "use"], objects: ["shed", "key"],
+  run: fn(g) { set_flag(g, "shed_open"); "The padlock falls open." }}
+```
+
+A rule fires when every object you name is one of its objects and all of them
+are at hand. So "unlock shed", "use key on shed" and "unlock the door with the
+iron key" are the same command. The parser is one `match` over the words.
+`engine.step(g, line)` returns the reply as a string, so
+`tests/kiln/adventure_test.kn` plays the game from scripts (both endings,
+refusals, phrasings), and `play(world, %{read, say})` takes injected I/O.
+
 ## A Lisp, written in Kiln
 
 `examples/lisp/lisp.kn` is a small Scheme (about 300 lines of Kiln): a reader,

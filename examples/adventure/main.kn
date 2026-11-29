@@ -1,0 +1,5 @@
+# Play The Last Firing:  python -m kiln examples/adventure/main.kn
+# (or pipe in commands:  printf 'look\ni\n' | python -m kiln examples/adventure/main.kn)
+let engine = import "engine"
+let %{world} = import "game"
+engine.play(world, %{read: read_line, say: print})

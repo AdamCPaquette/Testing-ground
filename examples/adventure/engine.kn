@@ -1,0 +1,217 @@
+# A text-adventure engine, written in Kiln. A game is plain data; see game.kn.
+#
+#   let engine = import "engine"
+#   let g = engine.new_game(world)
+#   engine.step(g, "take lamp")          # -> the reply, as a string
+#   engine.play(world, %{read: read_line, say: print})
+#
+# `step` does one command and returns the text, so a whole playthrough can be
+# tested as a script (see tests/kiln/adventure_test.kn). `play` is just a loop
+# around it with injected input and output.
+#
+# World shape:
+#   %{title, intro, start,
+#     rooms: %{id: %{name, desc, exits: %{north: "id" | %{to, needs, refuse}}, items: [id]}},
+#     items: %{id: %{name, words: [..], desc, fixed?, on_examine?: fn(g)}},
+#     rules: [%{verbs: [..], objects: [id], check?: fn(g), run: fn(g)}]}
+# A `desc` may be a string or fn(g) -> string. A rule fires when the verb is
+# one of its verbs, every object you name is one of its objects, and all its
+# objects are at hand (carried or in the room). So "use key on shed",
+# "unlock shed with key" and plain "unlock shed" can all mean the same thing.
+# `check` returns a refusal message, or nil to go ahead.
+
+let DIRECTIONS = %{n: "north", s: "south", e: "east", w: "west", u: "up", d: "down",
+                   north: "north", south: "south", east: "east", west: "west", up: "up", down: "down"}
+let FILLER = ["the", "a", "an", "at", "some", "of"]
+let JOINERS = ["on", "with", "in", "into", "to", "onto", "under"]
+
+# -- state ---------------------------------------------------------------------------
+
+let new_game = fn(world) -> %{
+  world,
+  room: world.start,
+  inventory: [],
+  # Each room's items are copied, so a game never edits the world it came from.
+  items: from_entries(entries(world.rooms) |> map(fn([id, r]) -> [id, [...(r.items or [])]])),
+  flags: %{},
+  moves: 0,
+  over: false,
+}
+
+# Helpers for rules (exported so a game's rules can use them).
+let flag = fn(g, name) -> g.flags[name] == true
+let set_flag = fn(g, name) { g.flags[name] = true }
+let carrying = fn(g, id) -> contains(g.inventory, id)
+let here = fn(g, id) -> contains(g.items[g.room], id)
+let at_hand = fn(g, id) -> carrying(g, id) or here(g, id)
+let give = fn(g, id) { push(g.inventory, id) }
+let take_away = fn(g, id) {
+  g.inventory = g.inventory |> filter(fn(x) -> x != id)
+  g.items[g.room] = g.items[g.room] |> filter(fn(x) -> x != id)
+}
+let place = fn(g, room, id) { push(g.items[room], id) }
+let finish = fn(g, text) {
+  g.over = true
+  text
+}
+
+let _text = fn(g, d) -> if type(d) == "fn" { d(g) } else { d }
+let _item = fn(g, id) -> g.world.items[id]
+
+# -- describing ------------------------------------------------------------------------
+
+let _list_names = fn(g, ids) -> match ids |> map(fn(id) -> _item(g, id).name) {
+  [] -> "nothing"
+  [one] -> one
+  names -> join(slice(names, 0, -1), ", ") + " and " + names[-1]
+}
+
+let describe_room = fn(g) {
+  let room = g.world.rooms[g.room]
+  let loose = g.items[g.room] |> filter(fn(id) -> not (_item(g, id).fixed or false))
+  let parts = [room.name, _text(g, room.desc)]
+  if len(loose) > 0 { push(parts, "You can see {_list_names(g, loose)} here.") }
+  let exits = keys(room.exits)
+  if len(exits) > 0 { push(parts, "Exits: {join(exits, ", ")}.") }
+  join(parts, "\n")
+}
+
+# -- parsing -------------------------------------------------------------------------
+
+# Resolve a noun phrase ("iron key") to an item id at hand, or nil.
+let _resolve = fn(g, phrase) {
+  let candidates = [...g.inventory, ...g.items[g.room]]
+  find(candidates, fn(id) {
+    let words = [id, ...(_item(g, id).words or [])]
+    all(phrase, fn(w) -> contains(words, w))
+  })
+}
+
+# Split "key on shed" into noun phrases at joining words.
+let _phrases = fn(words) {
+  let out = [[]]
+  for w in words {
+    if contains(JOINERS, w) { push(out, []) } else { push(out[-1], w) }
+  }
+  out |> filter(fn(p) -> len(p) > 0)
+}
+
+# -- commands --------------------------------------------------------------------------
+
+let _go = fn(g, dir) {
+  let exit = g.world.rooms[g.room].exits[dir]
+  match exit {
+    nil -> "You can't go {dir} from here."
+    %{needs, refuse} if not flag(g, needs) -> refuse
+    %{to} -> {
+      g.room = to
+      describe_room(g)
+    }
+    to -> {
+      g.room = to
+      describe_room(g)
+    }
+  }
+}
+
+let _take = fn(g, id) -> match _item(g, id) {
+  _ if carrying(g, id) -> "You already have that."
+  %{fixed: true, name} -> "You can't carry {name}."
+  %{name} -> {
+    take_away(g, id)
+    give(g, id)
+    "Taken: {name}."
+  }
+}
+
+let _drop = fn(g, id) {
+  if not carrying(g, id) { return "You aren't carrying that." }
+  take_away(g, id)
+  place(g, g.room, id)
+  "Dropped."
+}
+
+let _examine = fn(g, id) {
+  let item = _item(g, id)
+  let extra = if item.on_examine == nil { nil } else { item.on_examine(g) }
+  join([_text(g, item.desc), ...(if extra == nil { [] } else { [extra] })], "\n")
+}
+
+# The first rule for this verb whose objects cover what was named and are at hand.
+let _apply = fn(g, verb, ids) {
+  let fits = fn(rule) -> contains(rule.verbs, verb)
+    and all(ids, fn(id) -> contains(rule.objects, id))
+    and all(rule.objects, fn(id) -> at_hand(g, id))
+  match find(g.world.rules, fits) {
+    nil -> nil
+    rule -> {
+      let refusal = if rule.check == nil { nil } else { rule.check(g) }
+      refusal or rule.run(g)
+    }
+  }
+}
+
+let HELP = "Try: look, go north (or n), take <thing>, drop <thing>, examine <thing>, inventory (or i), use <thing> on <thing>, and other verbs like open, light or put. Type quit to stop."
+
+# One command in, one reply out.
+let step = fn(g, line) {
+  if g.over { return "The game is over." }
+  g.moves = g.moves + 1
+  let words = split(lower(trim(line))) |> filter(fn(w) -> not contains(FILLER, w))
+  match words {
+    [] -> "Say something."
+    ["look"] | ["l"] -> describe_room(g)
+    ["help"] | ["?"] -> HELP
+    ["inventory"] | ["i"] | ["inv"] ->
+      if g.inventory == [] { "You are empty-handed." } else { "You are carrying {_list_names(g, g.inventory)}." }
+    ["quit"] | ["q"] -> finish(g, "You put down your tools and go home.")
+    ["go", dir] | [dir] if has(DIRECTIONS, dir) -> _go(g, DIRECTIONS[dir])
+    ["go", ..._] -> "Go where?"
+    [verb, ...rest] -> {
+      let phrases = _phrases(rest)
+      let ids = phrases |> map(fn(p) -> _resolve(g, p))
+      let missing = find(enumerate(ids), fn([_i, id]) -> id == nil)
+      if missing != nil {
+        return "You don't see any {join(phrases[missing[0]], " ")} here."
+      }
+      match [verb, ids] {
+        ["take", [id]] | ["get", [id]] | ["grab", [id]] -> _take(g, id)
+        ["drop", [id]] -> _drop(g, id)
+        ["examine", [id]] | ["x", [id]] | ["look", [id]] | ["read", [id]] -> _examine(g, id)
+        [_, []] if not contains(["use", "take", "get", "drop", "examine", "x"], verb) ->
+          _apply(g, verb, []) or "{upper(slice(verb, 0, 1))}{slice(verb, 1)} what?"
+        [_, []] -> "{upper(slice(verb, 0, 1))}{slice(verb, 1)} what?"
+        _ -> _apply(g, verb, ids) or "Nothing happens."
+      }
+    }
+  }
+}
+
+# -- playing ---------------------------------------------------------------------------
+
+# Word-wrap each paragraph of `text` to `width` columns.
+let wrap = fn(text, width) -> lines(text) |> map(fn(para) {
+  let out = []
+  let line = ""
+  for word in split(para) {
+    if line == "" { line = word }
+    else if len(line) + 1 + len(word) <= width { line = line + " " + word }
+    else {
+      push(out, line)
+      line = word
+    }
+  }
+  push(out, line)
+  join(out, "\n")
+}) |> join("\n")
+
+let play = fn(world, io) {
+  let g = new_game(world)
+  io.say(wrap("{world.title}\n\n{world.intro}\n\n{describe_room(g)}", 72))
+  while not g.over {
+    let line = io.read("\n> ")
+    if line == nil { break }
+    io.say(wrap(step(g, line), 72))
+  }
+  g
+}
