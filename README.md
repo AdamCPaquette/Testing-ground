@@ -578,9 +578,21 @@ programs without running them. It reports with the same snippets and carets.
   and unused local variables, loop variables or match bindings (a `_` prefix
   silences these; parameters and top-level names are exempt). Also
   **unreachable code**: a statement after a `return`/`break`/`continue`, a call
-  to the builtin `error()`/`exit()`, or an `if`/`else` or `match` whose every
+  to the builtin `error()`/`exit()`, an `if`/`else` or `match` whose every
   branch does one of those (`unreachable code: control always leaves at the
-  'return' on line 2`).
+  'return' on line 2`), or a `while true` loop with no `break` of its own
+  (`control never gets past the 'while true' on line 2, which has no break`).
+
+The warnings are tested against real runs too (`tests/test_check_warnings.py`):
+- **Unreachable:** every line of a generated program carries a `mark(k)`
+  call, and no line warned unreachable may ever run.
+- **Unused:** the compiler's `let` and variable-read code are swapped for
+  tracing versions, and no variable warned unused may ever be read.
+
+The unused test found the checker warning about variables that *were* read:
+a closure called before an enclosing function's own `let` of the same name
+reads the outer binding, but the checker had credited the later one. Reads
+like that are now settled per call site, as for too-early calls.
 
 Scoping follows the runtime: straight-line code sees only earlier `let`s, but
 a function body sees everything its enclosing scopes define, since it runs

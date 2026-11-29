@@ -28,7 +28,8 @@ Warnings (legal, but probably not what you meant):
     the same name twice in one pattern
     unused local variable (prefix it with `_` to silence)
     unreachable code after a `return`/`break`/`continue`/`error()`/`exit()`,
-    or after an if/else or match whose every branch does one of those
+    or after an if/else or match whose every branch does one of those, or
+    after a `while true` loop with no `break`
 """
 import difflib
 import inspect
@@ -71,6 +72,12 @@ class FnInfo:
     # where `decl` is still pending in `scope`, beyond the function boundary,
     # and an outer definition with a different arity would answer meanwhile.
     timed: list = field(default_factory=list)
+    # Reads of a later name (turn 35): (decl, scope). Whether `decl` is really
+    # read depends on when the function runs, so each call site decides; if
+    # the function can run at unseen times (`exposed`), they all count.
+    reads: list = field(default_factory=list)
+    exposed: bool = False
+    called: bool = False      # by name, somewhere a call site judged it
 
 
 @dataclass(eq=False)
@@ -165,6 +172,9 @@ class Checker:
         self.calls = []                  # (decl, argc, pos), checked once reassignments are known
         self.locals = []                 # decls that may be reported as unused
         self.loop_depth = 0
+        self.deferred = False            # lookup() put a read in FnInfo.reads
+        self.callee = None               # the Var being visited as a call's callee
+        self.all_fns = []                # every FnInfo, settled in finish()
         self.fn_stack = []               # FnInfo of each function body being visited
         self.early = set()               # (call pos, decl) already reported
 
@@ -204,6 +214,24 @@ class Checker:
                 if later:
                     if self.fn_stack:           # ...unless the function is called too soon
                         self.fn_stack[-1].needs.append((s.pending[name], s, pos))
+                    if verb == "use" and self.fn_stack:
+                        self.fn_stack[-1].reads.append((s.pending[name], s))
+                        self.deferred = True
+                    if verb == "use":
+                        # Turn 35: if it is called before that `let` runs, an outer
+                        # binding answers instead, so that one counts as read too
+                        # (else `let a = 1` read only that way is warned "unused").
+                        # If that one is also still pending, the answer may be
+                        # further out again: mark each candidate until one that
+                        # is already defined.
+                        o = s.parent
+                        while o is not None:
+                            if name in o.names:
+                                o.names[name].used = True
+                                break
+                            if name in o.pending:
+                                o.pending[name].used = True
+                            o = o.parent
                     return s.pending[name]      # defined by the time this code runs
                 too_early = True
             if s.is_fn:
@@ -258,7 +286,8 @@ class Checker:
                 continue
             why = self.diverges(stmt, scope)
             if why:
-                self.report("warning", f"unreachable code: control always leaves at the {why}",
+                how = "never gets past" if why.startswith("'while true'") else "always leaves at"
+                self.report("warning", f"unreachable code: control {how} the {why}",
                             _first_pos(stmts[i + 1]) or _first_pos(stmt))
                 warned = True
 
@@ -282,6 +311,10 @@ class Checker:
                 return f"if/else on line {int(_first_pos(n) or 0)}"
         if cls is A.Match and n.arms and all(self.diverges(arm.body, scope) for arm in n.arms):
             return f"match on line {int(n.line)}"
+        if cls is A.While and isinstance(n.cond, A.Bool) and n.cond.value and not _breaks(n.body):
+            # Turn 35: only a break ends `while true` normally (return and
+            # error leave too, but then the code after it doesn't run either).
+            return f"'while true' on line {int(n.line)}, which has no break"
         return None
 
     @staticmethod
@@ -299,6 +332,18 @@ class Checker:
         return None
 
     def finish(self):
+        # Functions that may run at times we couldn't see (passed as values,
+        # anonymous, reassigned, or never called by name), and everything they
+        # call by name: assume they read what they mention.
+        todo, seen = [i for i in self.all_fns if i.exposed or not i.called], set()
+        while todo:
+            info = todo.pop()
+            if id(info) in seen:
+                continue
+            seen.add(id(info))
+            for need, _where in info.reads:
+                need.used = True
+            todo.extend(d.fn for d in info.calls if d.fn is not None)
         for decl, argc, pos in self.calls:
             arity = self._arity(decl)
             if arity is None:
@@ -328,9 +373,12 @@ class Checker:
     visit_Str = visit_Bool = visit_Nil = visit_Num
 
     def visit_Var(self, n, scope):
+        self.deferred = False
         decl = self.lookup(scope, n.name, n.line)
-        if decl:
+        if decl and not self.deferred:       # a deferred read is settled by the calls
             decl.used = True
+        if decl and decl.fn is not None and n is not self.callee:
+            decl.fn.exposed = True            # used as a value: it may run any time
 
     def visit_Assign(self, n, scope):
         self.visit(n.value, scope)
@@ -451,6 +499,7 @@ class Checker:
             self.declare(inner, p, "param", n.line)
         saved, self.loop_depth = self.loop_depth, 0     # loops don't reach into functions
         info = FnInfo()
+        self.all_fns.append(info)
         self.fn_stack.append(info)
         self.visit(n.body, inner)
         self.fn_stack.pop()
@@ -474,6 +523,7 @@ class Checker:
                 caught_all = arm.line
 
     def visit_Call(self, n, scope):
+        self.callee = n.callee
         self.visit(n.callee, scope)
         self.visit_all(n.args, scope)
         self.note_call(n.callee, len(n.args), n.line, scope)
@@ -481,10 +531,12 @@ class Checker:
     def visit_Pipe(self, n, scope):
         self.visit(n.value, scope)
         if isinstance(n.target, A.Call):
+            self.callee = n.target.callee
             self.visit(n.target.callee, scope)
             self.visit_all(n.target.args, scope)
             self.note_call(n.target.callee, len(n.target.args) + 1, n.target.line or n.line, scope)
         else:
+            self.callee = n.target
             self.visit(n.target, scope)
             self.note_call(n.target, 1, n.line, scope)
 
@@ -524,9 +576,19 @@ class Checker:
         todo, seen, path = [(decl, [decl.name])], set(), {}
         while todo:
             d, via = todo.pop()
-            if id(d) in seen or d.fn is None or d.reassigned:
+            if id(d) in seen or d.fn is None:
                 continue
             seen.add(id(d))
+            d.fn.called = True
+            if d.reassigned:
+                d.fn.exposed = True
+                continue
+            for need, where in d.fn.reads:
+                # Read by this call unless it runs that body before the `let`.
+                # A call in another activation of `where` can't tell (and its
+                # static state is stale); calls inside that activation decide.
+                if runs_now(where) and where.pending.get(need.name) is not need:
+                    need.used = True
             for need, where, use in d.fn.needs:
                 if where.pending.get(need.name) is not need or not runs_now(where):
                     continue
@@ -666,6 +728,22 @@ def check(src, file="<input>"):
         from .interpreter import _TOO_DEEP
         return [Diagnostic("error", _TOO_DEEP)]
     return c.diags
+
+
+def _breaks(node):
+    """Whether `node` contains a `break` for the loop it's the body of: breaks
+    inside a nested loop or function belong to that loop or function."""
+    if isinstance(node, A.Break):
+        return True
+    if isinstance(node, (A.While, A.For)):
+        return _breaks(node.cond if isinstance(node, A.While) else node.iterable)
+    if isinstance(node, A.FnLit):
+        return False
+    if isinstance(node, list):
+        return any(_breaks(x) for x in node)
+    if hasattr(node, "__dataclass_fields__"):
+        return any(_breaks(getattr(node, f)) for f in node.__dataclass_fields__)
+    return False
 
 
 def _first_pos(node):
