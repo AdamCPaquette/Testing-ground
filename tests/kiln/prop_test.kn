@@ -3,6 +3,7 @@ let prop = import "prop"
 let %{ints, floats, bools, lists, strings, strings_of, tuple, record, one_of,
       constant, map_gen, such_that, check, forall, forall_with, property, sample} = prop
 let json = import "json"
+let random = import "random"
 
 let small = ints(-50, 50)
 
@@ -149,4 +150,16 @@ test("recursive nests, at a quarter of the size per level, and shrinks", fn() {
   let ds = sample(trees, 200) |> map(depth)
   assert(max(ds) <= 3 and max(ds) >= 2, "depths {uniq(ds)}")
   assert_eq(fails(trees, fn(t) -> depth(t) < 2).input, [[]])
+})
+
+test("recursive hoists a failing sub-value out of its container (turn 60)", fn() {
+  # Pairs can't drop an element, so without hoisting a 7 deep inside stays
+  # wrapped: [[0, [0, [0, 7]]], 0]. Shrinking starts from a fixed deep tree.
+  let pairs = prop.recursive(one_of(range(10)), fn(g) -> tuple([g, g]), 4)
+  let big = find(map(range(50), fn(s) -> pairs.draw(random.rng(s), 100)), fn(raw) ->
+    str(pairs.view(raw)) == "[[2, [[2, 2], [9, 7]]], [6, [8, [9, 4]]]]")
+  let from_big = %{...pairs, draw: fn(_r, _size) -> big}
+  let has_seven = fn(t) -> contains_text(str(t), "7")
+  assert_eq(check(from_big, fn(t) -> not has_seven(t), %{runs: 1}).input, 7)
+  assert_eq(check(from_big, fn(t) -> type(t) != "list" or not has_seven(t), %{runs: 1}).input, [0, 7])
 })

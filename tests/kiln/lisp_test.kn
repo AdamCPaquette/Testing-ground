@@ -135,3 +135,91 @@ test("bad programs are Lisp errors", fn() {
   assert(contains_text(try(value, "(1 2)").err, "1 is not a procedure"))
   assert(contains_text(try(value, "(map 5 (list 1))").err, "5 is not a procedure"))
 })
+
+# -- turn 60: random programs against a direct evaluator ------------------------
+#
+# Programs are trees, built with prop's `recursive`, so a failing program
+# shrinks to a small one. Each tree is run two ways: written out as Lisp and
+# run by lisp.kn (reader, special forms, closures, environments), and
+# evaluated straight from the tree in Kiln. They must agree on the value and
+# on what was `display`ed. Every program is well-typed (numbers, with
+# comparisons only in `if` tests), so there are no errors to compare.
+
+let prop = import "prop"
+let %{either, map_gen, one_of, recursive} = prop
+let VARS = ["x", "y", "z"]
+let node = fn(fields) -> map_gen(tuple(fields), fn(parts) -> parts)
+let leaves = either([map_gen(ints(-9, 9), fn(n) -> ["num", n]), map_gen(one_of(VARS), fn(v) -> ["var", v])])
+let branches = fn(e) -> either([
+  node([one_of(["+", "-", "*"]), e, e]),                   # binary arithmetic
+  map_gen(lists(e), fn(xs) -> ["sum", ...xs]),             # (+ ...), any number of arguments
+  node([prop.constant("if"), one_of(["<", "=", ">="]), e, e, e, e]),
+  node([prop.constant("let"), one_of(VARS), e, e]),        # shadows an outer binding
+  node([prop.constant("let2"), one_of(VARS), e, one_of(VARS), e, e]),   # both values see the outer scope
+  node([prop.constant("call"), one_of(VARS), e, e]),       # ((lambda (v) body) arg)
+  node([prop.constant("closure"), one_of(VARS), e, e]),    # a closure made in one scope, called in another
+  node([prop.constant("show"), e]),                        # (begin (display e) e)
+  map_gen(lists(e), fn(xs) -> ["length", ...xs]),          # (length (list ...))
+  node([prop.constant("car"), e, lists(e)]),               # (car (cons a (list ...)))
+])
+let programs = recursive(leaves, branches, 4)
+
+let to_lisp = fn(t) -> match t {
+  ["num", n] -> str(n)
+  ["var", v] -> v
+  ["sum", ...xs] -> "(+" + join(map(xs, fn(x) -> " " + to_lisp(x)), "") + ")"
+  ["if", op, a, b, yes, no] -> "(if ({op} {to_lisp(a)} {to_lisp(b)}) {to_lisp(yes)} {to_lisp(no)})"
+  ["let", v, value, body] -> "(let (({v} {to_lisp(value)})) {to_lisp(body)})"
+  ["let2", v, a, w, b, body] -> "(let (({v} {to_lisp(a)}) ({w} {to_lisp(b)})) {to_lisp(body)})"
+  ["call", v, body, arg] -> "((lambda ({v}) {to_lisp(body)}) {to_lisp(arg)})"
+  ["closure", v, body, arg] -> "(let ((f (lambda ({v}) {to_lisp(body)}))) (let ((x 100) (y 200) (z 300)) (f {to_lisp(arg)})))"
+  ["show", e] -> "(begin (display {to_lisp(e)}) {to_lisp(e)})"
+  ["length", ...xs] -> "(length (list" + join(map(xs, fn(x) -> " " + to_lisp(x)), "") + "))"
+  ["car", a, xs] -> "(car (cons {to_lisp(a)} (list" + join(map(xs, fn(x) -> " " + to_lisp(x)), "") + ")))"
+  [op, a, b] -> "({op} {to_lisp(a)} {to_lisp(b)})"
+}
+
+# The reference: `env` maps names to numbers, `out` collects displays.
+let direct = fn(t, env, out) -> match t {
+  ["num", n] -> n
+  ["var", v] -> env[v]
+  ["sum", ...xs] -> sum(map(xs, fn(x) -> direct(x, env, out)))
+  ["if", op, a, b, yes, no] -> {
+    let [l, r] = [direct(a, env, out), direct(b, env, out)]
+    let holds = match op { "<" -> l < r, "=" -> l == r, ">=" -> l >= r }
+    direct(if holds { yes } else { no }, env, out)
+  }
+  ["let", v, value, body] -> direct(body, %{...env, [v]: direct(value, env, out)}, out)
+  ["let2", v, a, w, b, body] -> {
+    let [l, r] = [direct(a, env, out), direct(b, env, out)]
+    direct(body, %{...env, [v]: l, [w]: r}, out)                # a repeated name keeps the second
+  }
+  ["call", v, body, arg] -> direct(body, %{...env, [v]: direct(arg, env, out)}, out)
+  ["closure", v, body, arg] -> direct(body, %{...env, [v]: direct(arg, %{x: 100, y: 200, z: 300}, out)}, out)
+  ["show", e] -> {
+    let n = direct(e, env, out)
+    push(out, str(n))
+    direct(e, env, out)
+  }
+  ["length", ...xs] -> len(map(xs, fn(x) -> direct(x, env, out)))
+  ["car", a, xs] -> {
+    let h = direct(a, env, out)
+    for x in xs { direct(x, env, out) }
+    h
+  }
+  [op, a, b] -> {
+    let [l, r] = [direct(a, env, out), direct(b, env, out)]
+    match op { "+" -> l + r, "-" -> l - r, "*" -> l * r }
+  }
+}
+
+let agree = fn([t, x, y, z]) {
+  let res = lisp.run("(define x {x}) (define y {y}) (define z {z}) {to_lisp(t)}")
+  let out = []
+  let want = direct(t, %{x, y, z}, out)
+  assert_eq(res.value, str(want), to_lisp(t))
+  assert_eq(res.output, out, to_lisp(t))
+}
+
+test("random programs agree with a direct evaluator", fn() ->
+  forall_with(%{runs: 150}, tuple([programs, small, small, small]), agree))

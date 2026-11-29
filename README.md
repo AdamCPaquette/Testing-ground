@@ -407,7 +407,14 @@ match x {
 `python -m kiln examples/lisp/main.kn` runs a demo (closures, quicksort, code
 as data). `tests/kiln/lisp_test.kn` tests it with unit tests and with
 properties (via `prop`) that check Lisp arithmetic and sorting against
-Kiln's, and that printing and reading strings round-trips.
+Kiln's, and that printing and reading strings round-trips. Since turn 60 it
+also runs random programs (`let` with one or two bindings, lambdas called on
+the spot, closures called from a scope that rebinds their variables, `if`,
+`display`, lists) and compares each with a direct evaluator in Kiln: same
+value, same output. Mutating lisp.kn to use dynamic scope, or to evaluate
+`let` values in the new frame, fails it within 100 programs, and the
+counterexample shrinks to one line, e.g.
+`(let ((f (lambda (y) x))) (let ((x 100) (y 200) (z 300)) (f 0)))`.
 
 `python -m kiln examples/lisp/repl.kn` is an interactive Lisp REPL. Input
 continues over several lines until the parens balance, and definitions persist.
@@ -810,7 +817,9 @@ property failed after 28 tests (seed 1)
   `strings_of(alphabet)`, `map_gen(g, f)`, `such_that(g, pred)`, and since
   turn 58 `either([g, ...])` (one of several generators, shrinking toward the
   first), `maps(kg, vg)`, `sized(g, f)` and `recursive(leaf, branch, depth)`
-  for nested values such as JSON documents. Everything
+  for nested values such as JSON documents
+  and programs. A failing nested value shrinks to a leaf, to one of its own
+  sub-values (hoisted out of its container), or within its container. Everything
   built from them, including `map_gen` and `such_that`, shrinks. Lists of
   `ints` also shrink by **trading** between two elements: merging them, or
   moving value so one sits at the bound. That keeps the sum the same, so

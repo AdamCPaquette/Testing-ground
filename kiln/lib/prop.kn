@@ -213,15 +213,38 @@ let maps = fn(kg, vg) -> map_gen(lists(tuple([kg, vg])), from_entries)
 
 # Nested values: `leaf` values, or `branch(g)`, a container of values from
 # `g`, up to `depth` levels deep. Each level is drawn at a quarter of the size,
-# so nesting doesn't multiply the work, and failures shrink toward leaves.
+# so nesting doesn't multiply the work. A failing value shrinks to a leaf, to
+# one of its own sub-values (turn 60), or within its container.
 #   let trees = prop.recursive(prop.ints(0, 9), prop.lists, 3)
 #   prop.check(trees, fn(t) -> type(t) != "list" or len(t) < 2, %{}).input   # -> [0, 0]
+#   prop.check(trees, fn(t) -> not contains_text(str(t), "7"), %{}).input     # -> 7
 let recursive = fn(leaf, branch, depth) {
-  let g = leaf
+  let g = either([leaf])
   for _level in range(depth) {
-    g = either([leaf, sized(branch(g), fn(size) -> floor(size / 4))])
+    let inner = g
+    # The branch's sub-values are boxed, so shrinking can find them in the
+    # raw value and hoist one up. A raw value of a shallower level is a raw
+    # value of every deeper one, so a hoisted sub-value is a valid candidate.
+    let boxed = %{
+      draw: fn(r, size) -> %{_sub: inner.draw(r, size)},
+      shrink: fn(box) -> map(inner.shrink(box._sub), fn(raw) -> %{_sub: raw}),
+      view: fn(box) -> inner.view(box._sub),
+    }
+    let level = either([leaf, sized(branch(boxed), fn(size) -> floor(size / 4))])
+    g = %{...level, shrink: fn(raw) {
+      let smaller = level.shrink(raw)
+      if raw[0] == 0 { return smaller }
+      [...take(smaller, 1), ..._subs(raw[1]), ...drop(smaller, 1)]   # a leaf first, then the sub-values
+    }}
   }
   g
+}
+
+# The boxed sub-values in a branch's raw value (not inside them).
+let _subs = fn(raw) -> match type(raw) {
+  "list" -> flat_map(raw, _subs)
+  "map" -> if has(raw, "_sub") and len(raw) == 1 { [raw._sub] } else { flat_map(values(raw), _subs) }
+  _ -> []
 }
 
 let _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789 "
