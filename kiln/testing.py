@@ -9,6 +9,9 @@ A test file is any `*_test.kn`. It registers tests with the `test` builtin:
 `python -m kiln test [paths...]` (default: `tests/`) runs every test file in
 a fresh interpreter, then each registered test, and prints a report. Output a
 test prints is shown only if it fails.
+
+`--coverage` also reports which statement lines of the code under test (every
+Kiln file that ran, except the test files) the tests reached (kiln/coverage.py).
 """
 import io
 import os
@@ -68,6 +71,14 @@ def run_file(path):
 
 
 def main(paths, out=print):
+    if "--coverage" in paths:
+        from .coverage import Coverage, table
+        with Coverage() as cov:
+            status = main([p for p in paths if p != "--coverage"], out)
+        out("")
+        for line in table(cov.report(include=lambda f: not f.endswith("_test.kn"))):
+            out(line)
+        return status
     files = find_test_files(paths or ["tests"])
     if not files:
         out("no *_test.kn files found")

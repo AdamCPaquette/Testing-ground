@@ -228,17 +228,17 @@ class Parser:
     def primary(self):
         t = self.peek()
         if self.match("NUM"):
-            return A.Num(t.value)
+            return A.Num(t.value, t.line)
         if self.match("STR"):
-            return A.Str(t.value)
+            return A.Str(t.value, t.line)
         if self.match("TSTR"):
             return self.template(t)
         if self.match("KW", "true"):
-            return A.Bool(True)
+            return A.Bool(True, t.line)
         if self.match("KW", "false"):
-            return A.Bool(False)
+            return A.Bool(False, t.line)
         if self.match("KW", "nil"):
-            return A.Nil()
+            return A.Nil(t.line)
         if self.match("IDENT"):
             return A.Var(t.value, t.line)
         if self.match("OP", "("):

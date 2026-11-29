@@ -12,6 +12,7 @@ python -m kiln examples/hello.kn   # run a file (see examples/ for more), after 
 python -m kiln examples/wc.kn *.md # anything after the program is its args()
 python -m kiln -e 'print(1 + 1)'   # run a snippet; add --no-check to skip the check
 python -m kiln test                # run the Kiln-written tests (tests/**/*_test.kn)
+python -m kiln test --coverage     # ...and report the lines they never ran
 python -m kiln check [paths]       # find mistakes without running anything
 python -m kiln notebook docs/tour.kn  # run a notebook, write docs/tour.md
 python -m kiln doc kiln/lib/draw.kn   # an API reference from a module's comments
@@ -511,6 +512,27 @@ file and shows failures with source snippets, plus any output the failing
 test printed. The prelude's own tests live in `tests/kiln/`, and the Python
 suite runs them too.
 
+**Coverage.** `python -m kiln test --coverage [paths]` also reports which
+statement lines of the code under test ran: every Kiln file the tests loaded,
+except the test files themselves.
+
+```
+coverage (statement lines the tests ran):
+  kiln/prelude.kn                      94/94    100%
+  examples/adventure/engine.kn        278/279    99%   missed: 116
+  kiln/lib/draw.kn                    244/244   100%
+  ...
+```
+
+- It works by wrapping every node compiler while the run lasts
+  (`kiln/coverage.py`). The prelude is re-parsed so that it is measured too.
+- A line counts when anything on it ran, as in Python's line coverage.
+- The first run showed `draw` at 56%, because its charts were tested only
+  from Python. It also found untested branches in json (`\b` and `\f`),
+  the Lisp, the engine and the prelude.
+- The stdlib, the prelude and the Lisp are now at 100%, and a test keeps
+  them there.
+
 ### Property tests
 
 ```kiln
@@ -670,6 +692,7 @@ unchanged.
 | `kiln/lib/*.kn` | standard modules for `import` (written in Kiln): `json`, `random`, `prop`, `draw` |
 | `kiln/errors.py` | `Pos` (line + column + file), error classes, rendering |
 | `kiln/testing.py` | the `kiln test` runner |
+| `kiln/coverage.py` | line coverage for `kiln test --coverage` |
 | `kiln/profiler.py` | the `--profile` per-function profiler |
 | `kiln/checker.py` | the `kiln check` static pass (scopes, arity, match arms, unused names) |
 | `kiln/host.py` | the outside world: args, stdin, stderr, files, exit, clock |

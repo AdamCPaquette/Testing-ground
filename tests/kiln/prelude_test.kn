@@ -70,3 +70,9 @@ test("text helpers", fn() {
   assert_eq(pad_right("ab", 4), "ab  ")
   assert_eq(pad_left("long", 2), "long")
 })
+
+# Turn 36: found by `kiln test --coverage`.
+test("any can say no, and max of nothing is nil", fn() {
+  assert_eq(any([1, 3], fn(n) -> n % 2 == 0), false)
+  assert_eq(max([]), nil)
+})

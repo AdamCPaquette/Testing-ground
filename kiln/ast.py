@@ -2,14 +2,17 @@
 from dataclasses import dataclass, field
 
 
+# Literals carry a position too since turn 36 (for coverage: a statement that
+# is just `"fail"` still has a line). It's left out of ==, so AST comparisons
+# and constant patterns are unchanged.
 @dataclass
-class Num: value: object
+class Num: value: object; line: int = field(default=0, compare=False)
 @dataclass
-class Str: value: str
+class Str: value: str; line: int = field(default=0, compare=False)
 @dataclass
-class Bool: value: bool
+class Bool: value: bool; line: int = field(default=0, compare=False)
 @dataclass
-class Nil: pass
+class Nil: line: int = field(default=0, compare=False)
 @dataclass
 class Var: name: str; line: int = 0
 @dataclass

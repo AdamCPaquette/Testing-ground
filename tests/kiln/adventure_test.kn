@@ -365,3 +365,37 @@ test("a world without state, tick or marks still works", fn() {
   assert(starts_with(engine.step(g, "undo"), "Undone: wait"))
   assert(contains_text(engine.step(g, "map"), "A"))
 })
+
+# Turn 36: found by `kiln test --coverage`.
+test("verbs that need an object say so", fn() {
+  assert_eq(last(["take"]), "Take what?")
+  assert_eq(last(["examine"]), "Examine what?")
+  assert_eq(last(["dance"]), "Dance what?")         # no rule answers a bare verb
+})
+
+test("a failing save is reported, not fatal", fn() {
+  let input = ["save"]
+  let said = []
+  engine.play(world, %{read: fn(_p) -> if len(input) == 0 { nil } else { input = []; "save" },
+                       say: fn(t) -> push(said, t), save: fn(_t) -> error("disk full")})
+  assert_eq(said[-1], "Couldn't save: disk full")
+})
+
+test("a north exit to a room out of line is routed up first", fn() {
+  let w = %{title: "T", start: "a", rules: [], items: %{}, rooms: %{
+    a: %{name: "A", desc: "", exits: %{south: "c"}},
+    c: %{name: "C", desc: "", exits: %{north: "a", east: "e"}},
+    e: %{name: "E", desc: "", exits: %{west: "c", north: "a"}},
+  }}
+  assert_eq(lines(engine.world_map(w)), [
+    "╔═══╗",
+    "║ A ╟───────┐",
+    "╚═╤═╝       │",
+    "  │         │",
+    "  │         │",
+    "  │         │",
+    "┌─┴─┐     ┌─┴─┐",
+    "│ C ├─────┤ E │",
+    "└───┘     └───┘",
+  ])
+})

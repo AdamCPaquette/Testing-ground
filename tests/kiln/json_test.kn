@@ -57,3 +57,8 @@ test("unencodable values are errors", fn() {
   assert(contains_text(try(stringify, fn() -> 1).err, "cannot encode a fn"))
   assert(contains_text(try(stringify, %{[true]: 1}).err, "object keys must be strings"))
 })
+
+# Turn 36: `kiln test --coverage` showed \b and \f were never parsed.
+test("parse the rarer escapes", fn() {
+  assert_eq(json.parse("\"a\\bb\\fc\""), "a{chr(8)}b{chr(12)}c")
+})

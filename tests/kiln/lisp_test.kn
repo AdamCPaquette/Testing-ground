@@ -112,3 +112,26 @@ let tricky = strings_of("ab \"\\\n\t\r\{\}")
 
 property("printing then reading a string gives it back", tricky, fn(s) ->
   lisp.read_all(lisp.to_str(s)) == [s])
+
+# -- turn 36: gaps found by `kiln test --coverage` --------------------------------
+
+test("comments, primitives as values, and the empty list", fn() {
+  assert_eq(value("; a comment\n(+ 1 2) ; another"), "3")
+  assert_eq(value("car"), "#<primitive car>")
+  assert_eq(value("(lambda (x) x)"), "#<lambda>")
+  assert_eq(value("()"), "()")
+  assert_eq(value("(begin)"), "#<void>")
+})
+
+test("one-armed if and and, both ways", fn() {
+  assert_eq(value("(if #t 5)"), "5")
+  assert_eq(value("(and 1 2 3)"), "3")
+  assert_eq(value("(and 1 #f 3)"), "#f")
+  assert_eq(value("(and)"), "#t")
+})
+
+test("bad programs are Lisp errors", fn() {
+  assert(contains_text(try(value, "(lambda (1) 1)").err, "bad parameter 1"))
+  assert(contains_text(try(value, "(1 2)").err, "1 is not a procedure"))
+  assert(contains_text(try(value, "(map 5 (list 1))").err, "5 is not a procedure"))
+})

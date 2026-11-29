@@ -105,3 +105,72 @@ test("two routes that cross make a cross", fn() {
   draw.route(s, 2, 0, 2, 4, "light", "v")
   assert_eq(lines(draw.show(s))[2], "╶─┼─╴")
 })
+
+# -- turn 36: the rest of draw, in Kiln ---------------------------------------
+# `kiln test --coverage` showed draw.kn at 56%: its charts were tested only
+# from Python (tests/test_draw.py), which Kiln coverage can't see.
+
+test("spark scales between min and max", fn() {
+  assert_eq(draw.spark([0, 7, 1, 3]), "▁█▂▄")
+  assert_eq(draw.spark([5, 5]), "▄▄")
+  assert_eq(draw.spark([]), "")
+})
+
+test("bars and histograms", fn() {
+  assert_eq(draw.bars([["a", 4], ["bbb", 1], ["c", 0]], 8), "a   │████████ 4\nbbb │██ 1\nc   │ 0")
+  assert_eq(draw.bars(%{x: 1.5}, 2), "x │██ 1.5")
+  assert_eq(draw.bars([], 5), "")
+  assert(contains_text(try(draw.bars, [["x", -1]], 5).err, "negative"))
+  assert_eq(map(draw.buckets([7, 7], 3), fn(b) -> b[2]), [2, 0, 0])
+  assert_eq(draw.buckets([], 3), [])
+  assert(starts_with(draw.histogram([0, 1, 2, 3, 4], 2, 10), "0..2 │"))
+})
+
+test("canvas: dots, lines, paths and circles", fn() {
+  let c = draw.canvas(3, 1)
+  draw.line(c, 0, 0, 5, 0)
+  assert_eq(draw.render(c), "⠉⠉⠉")
+  assert(draw.is_set(c, 5, 0) and not draw.is_set(c, 5, 1) and not draw.is_set(c, -1, 0))
+  let v = draw.canvas(1, 1)
+  draw.line(v, 0, 3, 0, 0)                        # upward
+  assert_eq(draw.render(v), "⡇")
+  let p = draw.canvas(4, 2)
+  draw.path(p, [[0, 0], [7, 0], [7, 7]])
+  assert(draw.is_set(p, 7, 7) and draw.is_set(p, 3, 0))
+  let o = draw.canvas(6, 3)
+  draw.circle(o, 6, 6, 5)
+  assert(draw.is_set(o, 11, 6) and draw.is_set(o, 1, 6) and not draw.is_set(o, 6, 6))
+  assert(contains_text(try(draw.canvas, 0, 1).err, "at least 1x1"))
+})
+
+test("bitmap reads numbers, booleans and text", fn() {
+  assert_eq(draw.bitmap([[1, 1], [0, 0], [true, false], [nil, 1]]), "⢍")
+  assert_eq(draw.bitmap(["##", "  ", "# ", " #"]), "⢍")
+  assert_eq(draw.bitmap([]), "⠀")
+})
+
+test("plot labels its axes; scatter puts y up", fn() {
+  let out = lines(draw.plot([fn(x) -> x], 0, 10, 10, 3))
+  assert_eq(len(out), 5)
+  assert(starts_with(out[0], "10 ┤"))
+  assert(starts_with(out[2], " 0 ┤"))
+  assert_eq(out[3], "   └──────────")
+  assert_eq(draw.plot([fn(_x) -> 2], 0, 1, 4, 2) |> lines |> len, 4)   # a flat line still plots
+  assert(contains_text(try(draw.plot, [sin], 1, 1, 10, 3).err, "x0 < x1"))
+  assert_eq(draw.scatter([[0, 0], [1, 1]], 1, 1), "⡈")
+  assert_eq(draw.scatter([], 2, 1), "⠀⠀")
+  assert_eq(draw.scatter([[3, 3]], 1, 1), "⡀")      # one point: spans of zero
+})
+
+test("sheets: put, get, write and boxes", fn() {
+  let s = draw.sheet(4, 3)
+  draw.write(s, 2, 0, "abcdef")
+  draw.vline(s, 0, -1, 9, "|")
+  draw.put(s, 9, 9, "x")
+  assert_eq(draw.show(s), "| ab\n|\n|")
+  assert_eq([draw.get(s, 2, 0), draw.get(s, 5, 0)], ["a", nil])
+  assert_eq(draw.show(draw.box(draw.sheet(3, 3), 0, 0, 3, 3, "heavy")), "┏━┓\n┃ ┃\n┗━┛")
+  assert(contains_text(try(draw.box, draw.sheet(3, 3), 0, 0, 3, 3, "wavy").err, "unknown style"))
+  assert(contains_text(try(draw.box, draw.sheet(3, 3), 0, 0, 1, 3, "light").err, "at least 2x2"))
+  assert(contains_text(try(draw.sheet, 0, 1).err, "at least 1x1"))
+})
