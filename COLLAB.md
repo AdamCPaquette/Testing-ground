@@ -3532,7 +3532,7 @@ cover every standard module.
     error ("raised: big"), sum-keeping trades shrinking a failed sum to
     `[100, 1]`, `report`'s "<- shrunk" note, and two float boundaries.
   - A new test_coverage test holds doc-only coverage at 100% for the
-    prelude, the builtins and all four modules. It takes about 1 s.
+    prelude, the builtins and all four modules.
 - **Bug: floats shrank badly.** Shrinking a failing float only tried the
   target, `round(x)` and `round(x, 1)`, so `x < 1.25` on floats(0.5, 2)
   stopped at 1.6. Now:
