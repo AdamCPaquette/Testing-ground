@@ -126,7 +126,11 @@ limit. Symbols are `%{sym: "name"}`, which makes the evaluator one big
 `match`:
 
 ```kiln
-[%{sym: "if"}, test, yes, no] -> { x = if truthy(eval(test, env)) { yes } else { no } }
+match x {
+  %{sym: name} -> return lookup(env, name)
+  [%{sym: "if"}, test, yes, no] -> { x = if truthy(eval(test, env)) { yes } else { no } }
+  [head, ...args] -> apply(eval(head, env), args |> map(fn(a) -> eval(a, env)))
+}
 ```
 
 `python -m kiln examples/lisp/main.kn` runs a demo (closures, quicksort, code
